@@ -45,3 +45,19 @@ liefert `cargo tree`.
 
 egui bettet Ubuntu Light (Ubuntu Font Licence), Hack (MIT/Bitstream Vera),
 Noto Emoji (SIL OFL) und emoji-icon-font (MIT) ein.
+
+## Modelle der lokalen Bewertung
+
+Die Modelle sind nicht im Installer enthalten. Blitzbild lädt sie beim ersten Start von
+den Quellen der jeweiligen Projekte und prüft sie per SHA-256.
+
+| Modell | Quelle | Lizenz |
+|---|---|---|
+| YuNet (face_detection_yunet_2023mar) | OpenCV Zoo / ShiqiYu libfacedetection.train | MIT |
+| open-closed-eye-0001 | OpenVINO Open Model Zoo | Apache-2.0 |
+| YOLOX-Nano | Megvii-BaseDetection/YOLOX | Apache-2.0 |
+| U²-Netp | xuebinqin/U-2-Net (ONNX-Export: danielgatis/rembg) | Apache-2.0 |
+| CLIP ViT-B/32 (Bildteil, quantisiert) | OpenAI CLIP (ONNX-Export: Xenova/clip-vit-base-patch32) | MIT |
+| LAION Aesthetic Predictor (sa_0_4_vit_b_32_linear) | LAION-AI/aesthetic-predictor | MIT |
+
+Die Modelle laufen mit [rten](https://github.com/robertknight/rten) (MIT oder Apache-2.0).

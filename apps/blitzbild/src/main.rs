@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 fn main() -> eframe::Result<()> {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    #[cfg(windows)]
+    blitzbild_imaging::set_fallback_decoder(blitzbild_platform::wic::decode);
     let mut args = std::env::args().skip(1);
     let mut folder: Option<PathBuf> = None;
     while let Some(a) = args.next() {

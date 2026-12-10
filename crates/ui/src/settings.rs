@@ -13,6 +13,8 @@ pub struct Settings {
     pub weights: blitzbild_core::ranking::Weights,
     /// Modelle beim Start automatisch laden
     pub auto_models: bool,
+    /// Anteil der KI am Gesamtscore der Feinbewertung (0…1)
+    pub fine_share: f64,
 }
 
 impl Default for Settings {
@@ -23,6 +25,7 @@ impl Default for Settings {
             providers: blitzbild_ai::Profile::defaults(),
             weights: Default::default(),
             auto_models: true,
+            fine_share: 0.5,
         }
     }
 }

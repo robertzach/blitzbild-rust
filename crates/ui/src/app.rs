@@ -19,6 +19,8 @@ pub enum Order {
     Local,
     /// KI-Bewertung eines Anbieters
     Ai,
+    /// Feinbewertung: lokaler Score kombiniert mit KI für die besten Kandidaten
+    Fine,
     Name,
 }
 
@@ -259,7 +261,7 @@ impl BlitzbildApp {
         let was_running = self.reviews.running;
         if self.reviews.pump() {
             self.ai_scores = self.reviews.scores();
-            if self.order == Order::Ai {
+            if matches!(self.order, Order::Ai | Order::Fine) {
                 self.sort_files();
             }
         }
@@ -322,6 +324,18 @@ impl BlitzbildApp {
         self.reviews.clear();
         self.ai_scores.clear();
         let mode = self.library.mode().unwrap_or("manual").to_string();
+        if let Some(id) = mode.strip_prefix("fine:")
+            && let Some(profile) = self.settings.providers.iter().find(|p| p.id == id).cloned()
+        {
+            let items = self.allowed_items(&self.library.visible());
+            self.reviews
+                .load_cached(&self.review_cache, &profile, &items);
+            self.ai_scores = self.reviews.scores();
+            self.online = true;
+            self.order = Order::Fine;
+            self.book_order = false;
+            self.status = format!("Feinbewertung mit {}", profile.name);
+        }
         if mode == "local" {
             self.order = Order::Local;
             self.book_order = false;
@@ -414,6 +428,57 @@ impl BlitzbildApp {
         self.sort_files();
     }
 
+    /// Beste Kandidaten nach lokalem Score: 10 % des Ordners, mindestens 10, höchstens 50.
+    pub(crate) fn fine_candidates(&self) -> Vec<String> {
+        let mut names = self.library.allowed(&self.library.visible());
+        names.retain(|n| self.local_scores.contains_key(n));
+        names.sort_by_key(|n| std::cmp::Reverse(self.local_scores.get(n).copied().unwrap_or(0)));
+        let n = names.len().div_ceil(10).clamp(10, 50).min(names.len());
+        names.truncate(n);
+        names
+    }
+
+    pub(crate) fn begin_fine(&mut self) {
+        let mode = self.library.mode().unwrap_or("manual");
+        let id = mode.strip_prefix("fine:").unwrap_or(mode);
+        let index = self
+            .settings
+            .providers
+            .iter()
+            .position(|p| p.id == id)
+            .unwrap_or(0);
+        self.dialog = Some(Dialog::FineReview { index });
+    }
+
+    pub(crate) fn start_fine(&mut self, ctx: &egui::Context, index: usize) {
+        let Some(profile) = self.settings.providers.get(index).cloned() else {
+            return;
+        };
+        let key = match blitzbild_platform::secrets::get(&profile.id) {
+            Ok(k) => k,
+            Err(_) if !profile.key_required => None,
+            Err(e) => {
+                self.errors.push(e);
+                return;
+            }
+        };
+        let items = self.allowed_items(&self.fine_candidates());
+        self.library.set_mode(&format!("fine:{}", profile.id));
+        self.online = true;
+        self.book_order = false;
+        self.order = Order::Fine;
+        self.reviews.start(
+            self.review_cache.clone(),
+            profile.clone(),
+            key,
+            items,
+            ctx.clone(),
+        );
+        self.ai_scores = self.reviews.scores();
+        self.status = format!("Feinbewertung mit {} …", profile.name);
+        self.sort_files();
+    }
+
     pub(crate) fn set_manual(&mut self) {
         self.reviews.clear();
         self.online = false;
@@ -444,6 +509,11 @@ impl BlitzbildApp {
         match self.order {
             Order::Ai => self.ai_scores.get(name).copied(),
             Order::Local => self.local_scores.get(name).copied(),
+            Order::Fine => blitzbild_core::ranking::combine(
+                self.local_scores.get(name).copied(),
+                self.ai_scores.get(name).copied(),
+                self.settings.fine_share,
+            ),
             Order::Name => None,
         }
     }
@@ -742,7 +812,13 @@ impl BlitzbildApp {
                 has_folder && (i as usize) < self.settings.providers.len() && !self.reviews.running
             }
             Command::Local => has_folder,
-            Command::FineReview => false,
+            Command::FineReview => {
+                has_folder
+                    && !self.local_scores.is_empty()
+                    && !self.local.running
+                    && !self.reviews.running
+                    && !self.settings.providers.is_empty()
+            }
             Command::Rank => {
                 has_folder && (!self.ai_scores.is_empty() || !self.local_scores.is_empty())
             }
@@ -789,10 +865,13 @@ impl BlitzbildApp {
             Command::Manual => self.set_manual(),
             Command::Provider(i) => self.begin_review(i as usize),
             Command::Local => self.set_local(),
-            Command::FineReview => {}
+            Command::FineReview => self.begin_fine(),
             Command::Name => self.select_order(Order::Name),
             Command::Rank => {
-                let o = if self.online && !self.ai_scores.is_empty() {
+                let fine = self.library.mode().is_some_and(|m| m.starts_with("fine:"));
+                let o = if fine && !self.local_scores.is_empty() {
+                    Order::Fine
+                } else if self.online && !self.ai_scores.is_empty() {
                     Order::Ai
                 } else if !self.local_scores.is_empty() {
                     Order::Local

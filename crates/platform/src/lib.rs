@@ -56,6 +56,9 @@ pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
 
 /// API-Schlüssel im Anmeldeinformationsspeicher des Systems
 /// (Windows: Anmeldeinformationsverwaltung, Eintrag „Blitzbild“ / Anbieter-ID).
+#[cfg(windows)]
+pub mod wic;
+
 pub mod secrets {
     const SERVICE: &str = "Blitzbild";
 

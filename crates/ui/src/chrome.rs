@@ -106,6 +106,7 @@ impl BlitzbildApp {
                 Order::Name => "Ranking aus · Dateiname".into(),
                 Order::Local => "Ranking · lokal, beste zuerst".into(),
                 Order::Ai => "Ranking · KI, beste zuerst".into(),
+                Order::Fine => "Ranking · fein (lokal + KI)".into(),
             }
         };
         egui::ComboBox::from_id_salt("order")
@@ -136,6 +137,17 @@ impl BlitzbildApp {
                         .clicked()
                 {
                     self.select_order(Order::Local);
+                }
+                if self.library.mode().is_some_and(|m| m.starts_with("fine:"))
+                    && !self.local_scores.is_empty()
+                    && ui
+                        .selectable_label(
+                            !self.manual_sequence() && self.order == Order::Fine,
+                            "Ranking · fein (lokal + KI)",
+                        )
+                        .clicked()
+                {
+                    self.select_order(Order::Fine);
                 }
                 if !self.ai_scores.is_empty()
                     && ui
@@ -233,6 +245,13 @@ impl BlitzbildApp {
             "Lokal",
             Command::Local,
             has_folder && mode == "local",
+        );
+        self.tool(
+            ui,
+            ctx,
+            "Fein",
+            Command::FineReview,
+            has_folder && mode.starts_with("fine:"),
         );
         let providers: Vec<(String, String, bool)> = self
             .settings

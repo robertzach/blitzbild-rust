@@ -570,6 +570,8 @@ dependencies = [
 name = "blitzbild"
 version = "0.1.0"
 dependencies = [
+ "blitzbild-imaging",
+ "blitzbild-platform",
  "blitzbild-ui",
  "eframe",
  "env_logger",
@@ -644,10 +646,12 @@ name = "blitzbild-platform"
 version = "0.1.0"
 dependencies = [
  "directories",
+ "image",
  "keyring",
  "log",
  "opener",
  "rfd",
+ "windows",
 ]
 
 [[package]]

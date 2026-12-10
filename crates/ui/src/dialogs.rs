@@ -1,6 +1,6 @@
 //! Dialoge: Befehlspalette, Buch-Editor, Einstellungen, Fehlermeldungen.
 
-use crate::app::BlitzbildApp;
+use crate::app::{BlitzbildApp, Order};
 use crate::theme;
 use crate::variants::VariantState;
 use crate::widgets::keycap;
@@ -70,6 +70,9 @@ pub enum Dialog {
         scope: Scope,
     },
     Variants(Box<VariantState>),
+    FineReview {
+        index: usize,
+    },
 }
 
 impl Dialog {
@@ -137,6 +140,7 @@ impl BlitzbildApp {
             Dialog::Book { id, name, goal } => self.book_ui(ctx, id, name, goal),
             Dialog::Settings(state) => self.settings_ui(ctx, state),
             Dialog::BeginReview { index, scope } => self.begin_ui(ctx, *index, scope),
+            Dialog::FineReview { index } => self.fine_ui(ctx, index),
             Dialog::Variants(state) => self.variants_ui(ctx, state),
         };
         if keep && self.dialog.is_none() {
@@ -671,6 +675,124 @@ impl BlitzbildApp {
                 .small()
                 .color(theme::MUTED),
         );
+    }
+
+    fn fine_ui(&mut self, ctx: &egui::Context, index: &mut usize) -> bool {
+        let mut keep = true;
+        let candidates = self.fine_candidates();
+        let count = candidates.len();
+        let cached = self
+            .settings
+            .providers
+            .get(*index)
+            .map(|p| {
+                candidates
+                    .iter()
+                    .filter_map(|n| self.path(n))
+                    .filter(|path| self.review_cache.get(path, p).is_some())
+                    .count()
+            })
+            .unwrap_or(0);
+        let r = Modal::new(Id::new("fine")).show(ctx, |ui| {
+            ui.set_width(460.0);
+            ui.heading("Feinbewertung der besten Bilder");
+            ui.label(
+                RichText::new(
+                    "Die besten Kandidaten der lokalen Bewertung (10 % des Ordners, mindestens 10, höchstens 50) werden zusätzlich von einem KI-Modell beurteilt.",
+                )
+                .small()
+                .color(theme::MUTED),
+            );
+            ui.add_space(6.0);
+            ui.horizontal_wrapped(|ui| {
+                for (i, p) in self.settings.providers.iter().enumerate() {
+                    ui.selectable_value(index, i, &p.name);
+                }
+            });
+            let Some(profile) = self.settings.providers.get(*index).cloned() else {
+                return;
+            };
+            ui.label(
+                RichText::new(if profile.model.is_empty() {
+                    "kein Modell eingetragen"
+                } else {
+                    &profile.model
+                })
+                .monospace()
+                .color(theme::MUTED),
+            );
+            ui.add_space(4.0);
+            let new = count - cached.min(count);
+            if profile.is_local() {
+                ui.label(format!(
+                    "{count} Vorschauen werden auf diesem Rechner mit {} bewertet.",
+                    profile.name
+                ));
+            } else {
+                ui.label(format!(
+                    "{count} Vorschauen (1400 px) werden an {} gesendet. Es gelten die Kosten deines API-Kontos.",
+                    profile.name
+                ));
+                let tokens = new as u32 * blitzbild_ai::prompts::TOKENS_PER_IMAGE;
+                ui.label(
+                    RichText::new(format!(
+                        "Neu zu bewerten: {new} Bilder, grob {} Tsd. Eingabe-Token plus Antworten.",
+                        tokens.div_ceil(1000)
+                    ))
+                    .strong(),
+                );
+            }
+            if cached > 0 {
+                ui.label(
+                    RichText::new(format!("{cached} davon sind schon bewertet und kommen aus dem Cache."))
+                        .small()
+                        .color(theme::MUTED),
+                );
+            }
+            let private = self.library.private_names().len();
+            if private > 0 {
+                ui.label(
+                    RichText::new(format!("{private} Bilder sind für KI gesperrt und werden ausgelassen."))
+                        .small()
+                        .color(theme::MUTED),
+                );
+            }
+            ui.add_space(6.0);
+            let mut share = self.settings.fine_share * 100.0;
+            ui.horizontal(|ui| {
+                ui.label("Anteil der KI am Gesamtscore");
+                if ui
+                    .add(egui::Slider::new(&mut share, 0.0..=100.0).step_by(5.0).suffix(" %"))
+                    .changed()
+                {
+                    self.settings.fine_share = share / 100.0;
+                    self.settings.save(&self.data_dir);
+                    if self.order == Order::Fine {
+                        self.sort_files();
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(count > 0, egui::Button::new("Feinbewertung starten"))
+                    .clicked()
+                {
+                    let c = ui.ctx().clone();
+                    self.start_fine(&c, *index);
+                    keep = false;
+                }
+                if ui.button("Abbrechen").clicked() {
+                    keep = false;
+                }
+            });
+        });
+        let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+        if enter && keep && count > 0 {
+            self.start_fine(ctx, *index);
+            keep = false;
+        }
+        keep && !r.should_close()
     }
 
     fn begin_ui(&mut self, ctx: &egui::Context, index: usize, scope: &mut Scope) -> bool {
