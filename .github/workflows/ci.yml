@@ -76,4 +76,5 @@ jobs:
       - name: Entwurf anlegen
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "Blitzbild $GITHUB_REF_NAME" --notes "Unsignierter Windows-Installer. Beim ersten Start zeigt SmartScreen eine Warnung: Weitere Informationen → Trotzdem ausführen."
+          NOTES: "Unsignierter Windows-Installer. Beim ersten Start zeigt SmartScreen eine Warnung: Weitere Informationen → Trotzdem ausführen."
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "Blitzbild $GITHUB_REF_NAME" --notes "$NOTES"
