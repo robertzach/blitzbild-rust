@@ -61,7 +61,7 @@ impl BlitzbildApp {
     fn browser_controls(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         if ui
             .button("🗁 Ordner")
-            .on_hover_text(&format!(
+            .on_hover_text(format!(
                 "Bildordner öffnen · {}O",
                 blitzbild_core::commands::MOD
             ))
@@ -90,7 +90,7 @@ impl BlitzbildApp {
     fn options(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         if ui
             .button("⌘ Befehle")
-            .on_hover_text(&format!(
+            .on_hover_text(format!(
                 "Befehle und Tastenkürzel suchen · {}K oder ?",
                 blitzbild_core::commands::MOD
             ))
@@ -100,7 +100,7 @@ impl BlitzbildApp {
         }
         if ui
             .button("⚙ Einstellungen")
-            .on_hover_text(&format!(
+            .on_hover_text(format!(
                 "Einstellungen · {},",
                 blitzbild_core::commands::MOD
             ))
