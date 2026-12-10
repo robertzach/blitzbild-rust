@@ -34,16 +34,19 @@
                       Advertise="yes" />
           </File>
         </Component>
-        <Component Id="Licenses" Bitness="always64">
+        <Component Id="License" Bitness="always64">
           <File Id="License" Source="LICENSE" Name="LICENSE.txt" KeyPath="yes" />
-          <File Id="Notice" Source="THIRD_PARTY_NOTICES.md" Name="THIRD_PARTY_NOTICES.md" />
+        </Component>
+        <Component Id="Notice" Bitness="always64">
+          <File Id="Notice" Source="THIRD_PARTY_NOTICES.md" Name="THIRD_PARTY_NOTICES.md" KeyPath="yes" />
         </Component>
       </Directory>
     </StandardDirectory>
 
     <Feature Id="Main" Title="Blitzbild" Level="1">
       <ComponentRef Id="MainExecutable" />
-      <ComponentRef Id="Licenses" />
+      <ComponentRef Id="License" />
+      <ComponentRef Id="Notice" />
     </Feature>
   </Package>
 </Wix>

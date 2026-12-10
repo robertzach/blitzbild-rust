@@ -55,7 +55,8 @@ jobs:
             -d ExePath=target/release/blitzbild.exe `
             -o dist/Blitzbild-${{ steps.version.outputs.version }}-x64.msi
           Copy-Item target/release/blitzbild.exe dist/blitzbild-${{ steps.version.outputs.version }}-x64.exe
-          Get-ChildItem dist | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() + "  " + $_.Name } | Out-File -Encoding ascii dist/SHA256SUMS.txt
+          $sums = Get-ChildItem dist -File | ForEach-Object { (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower() + "  " + $_.Name }
+          $sums | Out-File -Encoding ascii dist/SHA256SUMS.txt
       - uses: actions/upload-artifact@v4
         with:
           name: Blitzbild-${{ steps.version.outputs.version }}-windows-x64
@@ -63,7 +64,7 @@ jobs:
 
   macos:
     name: macOS-Build und DMG (Apple Silicon)
-    runs-on: macos-14
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
