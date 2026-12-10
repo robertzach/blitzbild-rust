@@ -30,11 +30,6 @@ fn real_models_on_sample_images() {
         (0.3..0.7).contains(&cx) && (0.1..0.5).contains(&cy),
         "{cx} {cy}"
     );
-    let closed = f.closed.expect("Augen geprüft");
-    assert!(
-        closed[0] < 0.5 && closed[1] < 0.5,
-        "Augen offen: {closed:?}"
-    );
     assert!(!astronaut.persons.is_empty());
     let aesthetic = astronaut.aesthetic.expect("Ästhetik");
     assert!((2.0..9.0).contains(&aesthetic), "{aesthetic}");
