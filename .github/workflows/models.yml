@@ -42,6 +42,10 @@ jobs:
           for n in ['astronaut.png', 'coffee.png']:
               open(sys.argv[2] + '/' + n, 'wb').write(z.read('skimage/data/' + n))
           " "$RUNNER_TEMP/whl" "$RUNNER_TEMP/images"
+      - name: Augenmodell, Rohwerte (Fehlersuche)
+        run: |
+          cargo run --release -q -p blitzbild-analysis --example eyeprobe -- \
+            "$RUNNER_TEMP/data/models/open_closed_eye.onnx" "$RUNNER_TEMP/images/astronaut.png" 0.3935 0.2052 0.4789 0.2049
       - name: Test mit echten Modellen
         env:
           BLITZBILD_DATA_DIR: ${{ runner.temp }}/data
