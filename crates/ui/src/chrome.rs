@@ -1,0 +1,292 @@
+//! Werkzeugleisten oben und Fußzeile.
+
+use crate::app::{BlitzbildApp, Order};
+use crate::theme;
+use crate::widgets::keycap;
+use blitzbild_core::Command;
+use egui::{Button, RichText, Ui};
+
+impl BlitzbildApp {
+    pub(crate) fn chrome(&mut self, ui: &mut Ui) {
+        let ctx = ui.ctx().clone();
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            ui.add_space(4.0);
+            ui.horizontal_wrapped(|ui| {
+                self.browser_controls(ui, &ctx);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    self.options(ui, &ctx);
+                });
+            });
+            ui.add_space(2.0);
+            self.book_tools(ui, &ctx);
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| {
+                self.editing_tools(ui, &ctx);
+                ui.separator();
+                self.analysis_tools(ui, &ctx);
+            });
+            ui.add_space(4.0);
+        });
+        egui::Panel::bottom("footer").show(ui, |ui| {
+            ui.add_space(3.0);
+            self.footer(ui, &ctx);
+            ui.add_space(3.0);
+        });
+    }
+
+    fn tool(&mut self, ui: &mut Ui, ctx: &egui::Context, title: &str, cmd: Command, on: bool) {
+        let enabled = self.enabled(cmd);
+        let text = if on {
+            RichText::new(title).color(theme::SELECTION_RED).strong()
+        } else {
+            RichText::new(title)
+        };
+        let resp = ui
+            .add_enabled_ui(enabled, |ui| {
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 3.0;
+                    let r = ui.add(Button::new(text).small());
+                    keycap(ui, &cmd.key());
+                    r
+                })
+                .inner
+            })
+            .inner;
+        if resp.on_hover_text(cmd.title()).clicked() {
+            self.run(ctx, cmd);
+        }
+    }
+
+    fn browser_controls(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if ui
+            .button("🗁 Ordner")
+            .on_hover_text("Bildordner öffnen · Strg+O")
+            .clicked()
+        {
+            self.choose_folder();
+        }
+        let all = format!("Alle ({})", self.library.visible_count());
+        let picked = format!("Auswahl ({})", self.library.picks().len());
+        if ui
+            .selectable_label(!self.selection, all)
+            .on_hover_text("1 Alle Bilder · S wechseln")
+            .clicked()
+        {
+            self.show_selection(ctx, false);
+        }
+        if ui
+            .selectable_label(self.selection, picked)
+            .on_hover_text("2 Auswahl · S wechseln")
+            .clicked()
+        {
+            self.show_selection(ctx, true);
+        }
+    }
+
+    fn options(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        if ui
+            .button("⌘ Befehle")
+            .on_hover_text("Befehle und Tastenkürzel suchen · Strg+K oder ?")
+            .clicked()
+        {
+            self.open_palette(ctx);
+        }
+        if ui
+            .button("⚙ Einstellungen")
+            .on_hover_text("Einstellungen · Strg+,")
+            .clicked()
+        {
+            self.run(ctx, Command::Settings);
+        }
+        let current = if self.manual_sequence() {
+            "Ranking aus · Buchreihenfolge".to_string()
+        } else {
+            match self.order {
+                Order::Name => "Ranking aus · Dateiname".into(),
+                Order::Local => "Ranking · lokal ↓".into(),
+                Order::Ai => "Ranking · KI ↓".into(),
+            }
+        };
+        egui::ComboBox::from_id_salt("order")
+            .selected_text(current)
+            .show_ui(ui, |ui| {
+                if self.selection
+                    && ui
+                        .selectable_label(self.manual_sequence(), "Ranking aus · Buchreihenfolge")
+                        .clicked()
+                {
+                    self.book_order = true;
+                }
+                if ui
+                    .selectable_label(
+                        !self.manual_sequence() && self.order == Order::Name,
+                        "Ranking aus · Dateiname",
+                    )
+                    .clicked()
+                {
+                    self.select_order(Order::Name);
+                }
+                if !self.local_scores.is_empty()
+                    && ui
+                        .selectable_label(
+                            !self.manual_sequence() && self.order == Order::Local,
+                            "Ranking · lokal ↓",
+                        )
+                        .clicked()
+                {
+                    self.select_order(Order::Local);
+                }
+                if !self.ai_scores.is_empty()
+                    && ui
+                        .selectable_label(
+                            !self.manual_sequence() && self.order == Order::Ai,
+                            "Ranking · KI ↓",
+                        )
+                        .clicked()
+                {
+                    self.select_order(Order::Ai);
+                }
+            });
+    }
+
+    fn book_tools(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.add_enabled_ui(self.library.folder().is_some(), |ui| {
+            ui.horizontal(|ui| {
+                let name = self
+                    .library
+                    .book()
+                    .map(|b| b.name.clone())
+                    .unwrap_or_else(|| "Buchziel".into());
+                if ui
+                    .button(format!("Buch: {name}"))
+                    .on_hover_text("Buchziel bearbeiten · J")
+                    .clicked()
+                {
+                    self.run(ctx, Command::Book);
+                }
+                keycap(ui, "J");
+                if let Some(goal) = self
+                    .library
+                    .book()
+                    .map(|b| b.goal.clone())
+                    .filter(|g| !g.is_empty())
+                {
+                    ui.add(
+                        egui::Label::new(RichText::new(goal).small().color(theme::MUTED))
+                            .truncate(),
+                    );
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    keycap(ui, "C");
+                    let compare = ui.add_enabled(
+                        self.enabled(Command::CompareVariants),
+                        Button::new(format!("Vergleichen ({})", self.variants.len())),
+                    );
+                    if compare.clicked() {
+                        self.run(ctx, Command::CompareVariants);
+                    }
+                    keycap(ui, "M");
+                    if ui
+                        .add_enabled(self.enabled(Command::MarkVariant), Button::new("Markieren"))
+                        .clicked()
+                    {
+                        self.run(ctx, Command::MarkVariant);
+                    }
+                });
+            });
+        });
+    }
+
+    fn editing_tools(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        self.tool(ui, ctx, "Drehen", Command::Rotate, false);
+        let inv = self.inverted;
+        self.tool(ui, ctx, "Kopfüber", Command::Invert, inv);
+        let (d, g) = (self.guide.diag(), self.guide.gold());
+        self.tool(ui, ctx, "Diagonalen", Command::Diagonal, d);
+        self.tool(ui, ctx, "Goldener Schnitt", Command::Golden, g);
+        self.tool(ui, ctx, "Aussortieren", Command::Discard, false);
+        if !self.library.rejected().is_empty()
+            && ui
+                .small_button("Zurückholen")
+                .on_hover_text("Zuletzt aussortiertes Bild zurückholen · Z")
+                .clicked()
+        {
+            self.restore(ctx);
+        }
+    }
+
+    fn analysis_tools(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.label(RichText::new("Bewerten mit").small().color(theme::MUTED));
+        let manual = self.library.mode().unwrap_or("manual") == "manual";
+        self.tool(
+            ui,
+            ctx,
+            "Ohne KI",
+            Command::Manual,
+            manual && self.library.folder().is_some(),
+        );
+    }
+
+    fn footer(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        ui.horizontal(|ui| {
+            let status = if self.busy {
+                format!("⏳ {}", self.status)
+            } else {
+                self.status.clone()
+            };
+            ui.label(RichText::new(status).small().color(theme::MUTED));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if let Some(u) = self.library.export_folder()
+                    && ui
+                        .small_button("🗁")
+                        .on_hover_text("Letzten Auswahlordner öffnen · F")
+                        .clicked()
+                    && let Err(e) = blitzbild_platform::open_folder(&u)
+                {
+                    self.errors.push(e);
+                }
+                keycap(ui, "E");
+                let label = if self.exporting.is_some() {
+                    "Kopiert …"
+                } else {
+                    "Auswahl in neuen Ordner"
+                };
+                if ui
+                    .add_enabled(self.enabled(Command::Export), Button::new(label).small())
+                    .on_hover_text("Originale in neuen Fotobuch-Ordner kopieren und öffnen · E")
+                    .clicked()
+                {
+                    self.export();
+                }
+                ui.separator();
+                if ui
+                    .small_button("🔍+")
+                    .on_hover_text("Vergrößern · +")
+                    .clicked()
+                {
+                    self.adjust(1.0);
+                }
+                if self.detail.is_some() {
+                    ui.label(RichText::new(format!("{} %", (self.zoom * 100.0).round())).small());
+                } else {
+                    let mut w = self.settings.tile_width;
+                    if ui
+                        .add(egui::Slider::new(&mut w, 100.0..=380.0).show_value(false))
+                        .changed()
+                    {
+                        self.settings.tile_width = w;
+                        self.settings.save(&self.data_dir);
+                    }
+                }
+                if ui
+                    .small_button("🔍−")
+                    .on_hover_text("Verkleinern · −")
+                    .clicked()
+                {
+                    self.adjust(-1.0);
+                }
+                let _ = ctx;
+            });
+        });
+    }
+}

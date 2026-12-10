@@ -1,0 +1,20 @@
+[package]
+name = "blitzbild-ui"
+description = "Blitzbild: Oberfläche mit egui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+blitzbild-core.workspace = true
+blitzbild-imaging.workspace = true
+blitzbild-platform.workspace = true
+eframe.workspace = true
+egui.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+crossbeam-channel.workspace = true
+rayon.workspace = true
+lru.workspace = true
+log.workspace = true

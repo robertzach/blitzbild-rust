@@ -1,0 +1,12 @@
+[package]
+name = "blitzbild-platform"
+description = "Blitzbild: Betriebssystem-Anbindung (Datenordner, Explorer, Ordnerdialog, Anmeldeinformationsspeicher)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+directories.workspace = true
+opener.workspace = true
+rfd.workspace = true
+log.workspace = true

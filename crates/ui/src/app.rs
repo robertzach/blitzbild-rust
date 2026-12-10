@@ -1,0 +1,813 @@
+//! Zustand und Logik des Hauptfensters.
+
+use crate::dialogs::Dialog;
+use crate::settings::Settings;
+use crate::textures::{DETAIL_PX, GRID_PX, Textures};
+use crate::widgets::Guide;
+use blitzbild_core::{Command, Library, state::Store};
+use blitzbild_imaging::ThumbCache;
+use crossbeam_channel::Receiver;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Order {
+    /// Lokaler Score (Stufe 1)
+    Local,
+    /// KI-Bewertung eines Anbieters
+    Ai,
+    Name,
+}
+
+pub struct BlitzbildApp {
+    pub(crate) data_dir: PathBuf,
+    pub(crate) cache_dir: PathBuf,
+    pub(crate) settings: Settings,
+    pub(crate) library: Library,
+    pub(crate) textures: Textures,
+
+    pub(crate) order: Order,
+    pub(crate) selection: bool,
+    pub(crate) book_order: bool,
+    pub(crate) ordered: Vec<String>,
+    pub(crate) local_scores: HashMap<String, i32>,
+    pub(crate) ai_scores: HashMap<String, i32>,
+
+    pub(crate) cursor: Option<String>,
+    pub(crate) hovered: Option<String>,
+    pub(crate) detail: Option<String>,
+    pub(crate) rotations: HashMap<String, u8>,
+    pub(crate) inverted: bool,
+    pub(crate) guide: Guide,
+    pub(crate) zoom: f32,
+    pub(crate) pan: egui::Vec2,
+    pub(crate) comparing: bool,
+    pub(crate) variants: Vec<String>,
+
+    pub(crate) columns: usize,
+    pub(crate) scroll_to_cursor: bool,
+    /// Mausposition bei der letzten Tastatur-Navigation: Hover zählt erst, wenn sich die Maus bewegt.
+    pub(crate) pointer_at_key: Option<egui::Pos2>,
+
+    pub(crate) dialog: Option<Dialog>,
+    pub(crate) queued: Option<Command>,
+    pub(crate) status: String,
+    pub(crate) busy: bool,
+    pub(crate) loading: Option<Receiver<(PathBuf, std::io::Result<Vec<PathBuf>>)>>,
+    pub(crate) exporting: Option<Receiver<(String, PathBuf, std::io::Result<PathBuf>)>>,
+    pub(crate) errors: Vec<String>,
+    pub(crate) icon: Option<egui::TextureHandle>,
+    pub(crate) title: String,
+}
+
+impl BlitzbildApp {
+    pub fn new(cc: &eframe::CreationContext<'_>, start_folder: Option<PathBuf>) -> Self {
+        crate::theme::apply(&cc.egui_ctx);
+        let data_dir = blitzbild_platform::data_dir();
+        let cache_dir = blitzbild_platform::cache_dir();
+        let settings = Settings::load(&data_dir);
+        let textures = Textures::new(ThumbCache::new(&cache_dir), cc.egui_ctx.clone());
+        let mut app = Self {
+            library: Library::new(Store::new(&data_dir)),
+            data_dir,
+            cache_dir,
+            settings,
+            textures,
+            order: Order::Name,
+            selection: false,
+            book_order: true,
+            ordered: Vec::new(),
+            local_scores: HashMap::new(),
+            ai_scores: HashMap::new(),
+            cursor: None,
+            hovered: None,
+            detail: None,
+            rotations: HashMap::new(),
+            inverted: false,
+            guide: Guide::Off,
+            zoom: 1.0,
+            pan: egui::Vec2::ZERO,
+            comparing: false,
+            variants: Vec::new(),
+            columns: 4,
+            scroll_to_cursor: false,
+            pointer_at_key: None,
+            dialog: None,
+            queued: None,
+            status: "Öffne einen Bildordner.".into(),
+            busy: false,
+            loading: None,
+            exporting: None,
+            errors: Vec::new(),
+            icon: None,
+            title: String::new(),
+        };
+        let start = start_folder
+            .or_else(|| app.settings.last_folder.clone())
+            .filter(|p| p.is_dir());
+        if let Some(folder) = start {
+            app.open(folder);
+        }
+        app
+    }
+
+    // ------------------------------------------------------------------ Ordner
+
+    pub(crate) fn choose_folder(&mut self) {
+        let start = self
+            .library
+            .folder()
+            .map(Path::to_path_buf)
+            .or_else(|| self.settings.last_folder.clone());
+        if let Some(folder) = blitzbild_platform::pick_folder(start.as_deref()) {
+            self.open(folder);
+        }
+    }
+
+    pub(crate) fn open(&mut self, folder: PathBuf) {
+        self.settings.last_folder = Some(folder.clone());
+        self.settings.save(&self.data_dir);
+        self.reset_view();
+        self.library.close();
+        self.busy = true;
+        self.status = "Lese Bildordner …".into();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let files = blitzbild_core::catalog(&folder);
+            let _ = tx.send((folder, files));
+        });
+        self.loading = Some(rx);
+        self.textures.forget_failures();
+    }
+
+    fn reset_view(&mut self) {
+        self.variants.clear();
+        self.comparing = false;
+        self.ordered.clear();
+        self.cursor = None;
+        self.detail = None;
+        self.hovered = None;
+        self.selection = false;
+        self.rotations.clear();
+        self.local_scores.clear();
+        self.ai_scores.clear();
+        self.order = Order::Name;
+        self.book_order = true;
+        self.zoom = 1.0;
+        self.pan = egui::Vec2::ZERO;
+    }
+
+    pub(crate) fn poll_background(&mut self) {
+        if let Some(rx) = &self.loading
+            && let Ok((folder, result)) = rx.try_recv()
+        {
+            self.loading = None;
+            self.busy = false;
+            match result {
+                Ok(files) => {
+                    let n = files.len();
+                    self.library.open(&folder, files);
+                    self.status = if n == 0 {
+                        "Dieser Ordner enthält keine Bilddateien.".into()
+                    } else {
+                        "Manuelle Sichtung".into()
+                    };
+                    self.after_mode_change();
+                    self.sort_files();
+                }
+                Err(e) => {
+                    self.status = "Ordner konnte nicht gelesen werden.".into();
+                    self.errors.push(e.to_string());
+                }
+            }
+        }
+        if let Some(rx) = &self.exporting
+            && let Ok((book_id, source, result)) = rx.try_recv()
+        {
+            self.exporting = None;
+            match result {
+                Ok(dest) => {
+                    if self.library.folder() == Some(source.as_path()) {
+                        self.library.remember_export(&book_id, dest.clone());
+                    }
+                    if let Err(e) = blitzbild_platform::open_folder(&dest) {
+                        self.errors.push(e);
+                    }
+                }
+                Err(e) => self.errors.push(format!("Export fehlgeschlagen: {e}")),
+            }
+        }
+        if let Some(e) = self.library.last_error.take() {
+            self.errors.push(e);
+        }
+    }
+
+    /// Nach Ordner- oder Buchwechsel: Sortierung nach gespeichertem Modus.
+    pub(crate) fn after_mode_change(&mut self) {
+        self.order = Order::Name;
+    }
+
+    // ------------------------------------------------------------------ Reihenfolge
+
+    pub(crate) fn sort_files(&mut self) {
+        let files = self.library.visible();
+        if self.order == Order::Name {
+            self.ordered = files;
+            return;
+        }
+        let mut indexed: Vec<(usize, String)> = files.into_iter().enumerate().collect();
+        indexed.sort_by(|(ia, a), (ib, b)| {
+            let sa = self.score(a).unwrap_or(-1);
+            let sb = self.score(b).unwrap_or(-1);
+            sb.cmp(&sa).then(ia.cmp(ib))
+        });
+        self.ordered = indexed.into_iter().map(|(_, n)| n).collect();
+    }
+
+    pub(crate) fn score(&self, name: &str) -> Option<i32> {
+        match self.order {
+            Order::Ai => self.ai_scores.get(name).copied(),
+            Order::Local => self.local_scores.get(name).copied(),
+            Order::Name => None,
+        }
+    }
+
+    pub(crate) fn manual_sequence(&self) -> bool {
+        self.selection && self.book_order
+    }
+
+    /// Angezeigte Bilder.
+    pub(crate) fn items(&self) -> Vec<String> {
+        if self.manual_sequence() {
+            return self.library.picks();
+        }
+        if self.selection {
+            return self
+                .ordered
+                .iter()
+                .filter(|n| self.library.is_picked(n))
+                .cloned()
+                .collect();
+        }
+        self.ordered.clone()
+    }
+
+    /// Bild, auf das sich Befehle beziehen.
+    pub(crate) fn target(&self) -> Option<String> {
+        if let Some(d) = &self.detail {
+            return Some(d.clone());
+        }
+        if let Some(h) = &self.hovered {
+            return Some(h.clone());
+        }
+        let items = self.items();
+        if let Some(c) = &self.cursor
+            && items.contains(c)
+        {
+            return Some(c.clone());
+        }
+        items.first().cloned()
+    }
+
+    pub(crate) fn path(&self, name: &str) -> Option<PathBuf> {
+        self.library.path_of(name).cloned()
+    }
+
+    pub(crate) fn turns(&self, name: &str) -> u8 {
+        (self.rotations.get(name).copied().unwrap_or(0) + if self.inverted { 2 } else { 0 }) % 4
+    }
+
+    // ------------------------------------------------------------------ Cursor
+
+    pub(crate) fn pin_cursor(&mut self, ctx: &egui::Context, name: Option<String>) {
+        self.hovered = None;
+        self.pointer_at_key = ctx.input(|i| i.pointer.latest_pos());
+        self.cursor = name;
+        self.scroll_to_cursor = true;
+    }
+
+    pub(crate) fn inspect(&mut self, ctx: &egui::Context, name: Option<String>) {
+        let keep = name.clone().or_else(|| self.detail.clone());
+        self.pin_cursor(ctx, keep);
+        if name.is_none() {
+            self.comparing = false;
+        }
+        self.zoom = 1.0;
+        self.pan = egui::Vec2::ZERO;
+        self.detail = name;
+    }
+
+    fn navigate(&mut self, ctx: &egui::Context, cmd: Command, name: &str) {
+        let all = self.items();
+        let Some(i) = all.iter().position(|n| n == name) else {
+            return;
+        };
+        let cols = self.columns.max(1);
+        let next = match cmd {
+            Command::Down => {
+                if (i / cols + 1) * cols >= all.len() {
+                    return;
+                }
+                (i + cols).min(all.len() - 1)
+            }
+            Command::Up => {
+                if i < cols {
+                    return;
+                }
+                i - cols
+            }
+            Command::Left => {
+                if i == 0 {
+                    return;
+                }
+                i - 1
+            }
+            _ => i + 1,
+        };
+        let Some(n) = all.get(next).cloned() else {
+            return;
+        };
+        if self.detail.is_some() {
+            self.inspect(ctx, Some(n));
+        } else {
+            self.pin_cursor(ctx, Some(n));
+        }
+    }
+
+    pub(crate) fn step(&mut self, ctx: &egui::Context, delta: isize) {
+        let all = self.items();
+        let Some(u) = &self.detail else { return };
+        let Some(i) = all.iter().position(|n| n == u) else {
+            return;
+        };
+        let j = i as isize + delta;
+        if j >= 0 && (j as usize) < all.len() {
+            self.inspect(ctx, Some(all[j as usize].clone()));
+        }
+    }
+
+    // ------------------------------------------------------------------ Aktionen
+
+    pub(crate) fn toggle_pick(&mut self, ctx: &egui::Context, name: &str) {
+        let all = self.items();
+        self.library.toggle(name);
+        if self.selection && !self.library.is_picked(name) {
+            if self.detail.as_deref() == Some(name) {
+                let picks = self.library.picks();
+                let i = all.iter().position(|n| n == name).unwrap_or(0);
+                let next = if picks.is_empty() {
+                    None
+                } else {
+                    Some(picks[i.min(picks.len() - 1)].clone())
+                };
+                self.inspect(ctx, next);
+            }
+            if self.hovered.as_deref() == Some(name) {
+                self.hovered = None;
+            }
+        }
+    }
+
+    pub(crate) fn discard(&mut self, ctx: &egui::Context, name: &str) {
+        let all = self.items();
+        let Some(i) = all.iter().position(|n| n == name) else {
+            return;
+        };
+        self.library.reject(name);
+        self.variants.retain(|v| v != name);
+        self.sort_files();
+        let items = self.items();
+        let next = if items.is_empty() {
+            None
+        } else {
+            Some(items[i.min(items.len() - 1)].clone())
+        };
+        if self.detail.is_some() {
+            self.inspect(ctx, next.clone());
+        }
+        self.pin_cursor(ctx, next);
+    }
+
+    pub(crate) fn restore(&mut self, ctx: &egui::Context) {
+        if let Some(u) = self.library.restore_last() {
+            self.sort_files();
+            if !self.selection {
+                self.pin_cursor(ctx, Some(u));
+            }
+        }
+    }
+
+    pub(crate) fn rotate(&mut self, name: &str) {
+        let r = self.rotations.entry(name.to_string()).or_insert(0);
+        *r = (*r + 1) % 4;
+    }
+
+    pub(crate) fn adjust(&mut self, d: f32) {
+        if self.detail.is_some() {
+            self.zoom = (self.zoom + d * 0.5).clamp(1.0, 4.0);
+            if self.zoom == 1.0 {
+                self.pan = egui::Vec2::ZERO;
+            }
+        } else {
+            self.settings.tile_width = (self.settings.tile_width + d * 25.0).clamp(100.0, 380.0);
+            self.settings.save(&self.data_dir);
+        }
+    }
+
+    pub(crate) fn toggle_private(&mut self, name: &str) {
+        self.library.toggle_private(name);
+        let lib = &self.library;
+        self.variants.retain(|v| !lib.is_private(v));
+    }
+
+    pub(crate) fn toggle_variant(&mut self, name: &str) {
+        if let Some(i) = self.variants.iter().position(|v| v == name) {
+            self.variants.remove(i);
+        } else if !self.library.is_private(name) {
+            self.variants.push(name.to_string());
+        }
+    }
+
+    pub(crate) fn show_selection(&mut self, ctx: &egui::Context, picks_only: bool) {
+        let previous = self.target();
+        if self.detail.is_some() {
+            self.inspect(ctx, None);
+        }
+        self.selection = picks_only;
+        self.book_order = true;
+        let items = self.items();
+        let next = previous
+            .filter(|p| items.contains(p))
+            .or_else(|| items.first().cloned());
+        self.pin_cursor(ctx, next);
+    }
+
+    pub(crate) fn select_order(&mut self, order: Order) {
+        self.book_order = false;
+        self.order = order;
+        self.sort_files();
+    }
+
+    pub(crate) fn export(&mut self) {
+        if self.exporting.is_some() {
+            return;
+        }
+        let Some(source) = self.library.folder().map(Path::to_path_buf) else {
+            return;
+        };
+        let picks: Vec<PathBuf> = self
+            .library
+            .picks()
+            .iter()
+            .filter_map(|n| self.path(n))
+            .collect();
+        if picks.is_empty() {
+            return;
+        }
+        let best = self.library.best().and_then(|b| self.path(b));
+        let book_id = self.library.book_id().to_string();
+        let (tx, rx) = crossbeam_channel::bounded(1);
+        std::thread::spawn(move || {
+            let result = blitzbild_core::export::export_selection(&source, &picks, best.as_deref());
+            let _ = tx.send((book_id, source, result));
+        });
+        self.exporting = Some(rx);
+    }
+
+    pub(crate) fn book_changed(&mut self, ctx: &egui::Context) {
+        self.variants.clear();
+        self.detail = None;
+        self.pin_cursor(ctx, None);
+        self.selection = false;
+        self.ai_scores.clear();
+        self.after_mode_change();
+        self.sort_files();
+    }
+
+    // ------------------------------------------------------------------ Befehle
+
+    pub(crate) fn enabled(&self, cmd: Command) -> bool {
+        let target = self.target();
+        let has_folder = self.library.folder().is_some();
+        match cmd {
+            Command::Book => has_folder,
+            Command::MarkVariant => target
+                .map(|t| !self.library.is_private(&t))
+                .unwrap_or(false),
+            Command::CompareVariants => false,
+            Command::Pick
+            | Command::PickNext
+            | Command::Best
+            | Command::Discard
+            | Command::Protect
+            | Command::Preview
+            | Command::Rotate
+            | Command::Left
+            | Command::Right
+            | Command::Up
+            | Command::Down => target.is_some(),
+            Command::Compare => {
+                target.is_some()
+                    && self.library.best().is_some()
+                    && target.as_deref() != self.library.best()
+            }
+            Command::Restore => !self.library.rejected().is_empty(),
+            Command::Export => !self.library.picks().is_empty() && self.exporting.is_none(),
+            Command::OpenExport => self.library.export_folder().is_some(),
+            Command::Manual => has_folder,
+            Command::Local | Command::Provider(_) | Command::FineReview => false,
+            Command::Rank => has_folder && self.order != Order::Name,
+            Command::Name | Command::Selection | Command::AllPhotos | Command::PickedPhotos => {
+                has_folder
+            }
+            _ => true,
+        }
+    }
+
+    pub(crate) fn run(&mut self, ctx: &egui::Context, cmd: Command) {
+        if !self.enabled(cmd) {
+            return;
+        }
+        let target = self.target();
+        match cmd {
+            Command::Book => self.dialog = Some(Dialog::book_editor(&self.library)),
+            Command::CompareVariants => {}
+            Command::MarkVariant => {
+                if let Some(u) = target {
+                    self.toggle_variant(&u);
+                }
+            }
+            Command::Preview => {
+                if self.detail.is_none() {
+                    self.inspect(ctx, target);
+                } else {
+                    self.inspect(ctx, None);
+                }
+            }
+            Command::Left | Command::Right | Command::Up | Command::Down => {
+                if let Some(u) = target {
+                    self.navigate(ctx, cmd, &u);
+                }
+            }
+            Command::Folder => self.choose_folder(),
+            Command::Manual => {
+                self.library.set_mode("manual");
+                self.select_order(Order::Name);
+                self.status = "Manuelle Sichtung".into();
+            }
+            Command::Local | Command::Provider(_) | Command::FineReview => {}
+            Command::Name => self.select_order(Order::Name),
+            Command::Rank => {
+                let o = self.order;
+                self.select_order(o);
+            }
+            Command::Golden => self.guide = self.guide.toggle_gold(),
+            Command::Diagonal => self.guide = self.guide.toggle_diag(),
+            Command::Invert => self.inverted = !self.inverted,
+            Command::Discard => {
+                if let Some(u) = target {
+                    self.discard(ctx, &u);
+                }
+            }
+            Command::Restore => self.restore(ctx),
+            Command::Export => self.export(),
+            Command::OpenExport => {
+                if let Some(u) = self.library.export_folder()
+                    && let Err(e) = blitzbild_platform::open_folder(&u)
+                {
+                    self.errors.push(e);
+                }
+            }
+            Command::Selection => {
+                let s = !self.selection;
+                self.show_selection(ctx, s);
+            }
+            Command::AllPhotos => self.show_selection(ctx, false),
+            Command::PickedPhotos => self.show_selection(ctx, true),
+            Command::Compare => {
+                if let Some(u) = target {
+                    self.inspect(ctx, Some(u));
+                    self.comparing = !self.comparing;
+                }
+            }
+            Command::Protect => {
+                if let Some(u) = target {
+                    self.toggle_private(&u);
+                }
+            }
+            Command::Best => {
+                if let Some(u) = target {
+                    self.library.best_shot(&u);
+                }
+            }
+            Command::Pick => {
+                if let Some(u) = target {
+                    self.toggle_pick(ctx, &u);
+                }
+            }
+            Command::PickNext => {
+                if let Some(u) = target {
+                    self.library.pick(&u);
+                    self.navigate(ctx, Command::Right, &u);
+                }
+            }
+            Command::Rotate => {
+                if let Some(u) = target {
+                    self.rotate(&u);
+                }
+            }
+            Command::Enlarge => self.adjust(1.0),
+            Command::Reduce => self.adjust(-1.0),
+            Command::Settings => self.dialog = Some(Dialog::Settings),
+            Command::Palette => self.open_palette(ctx),
+        }
+    }
+
+    pub(crate) fn open_palette(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_some() {
+            return;
+        }
+        let t = self.target();
+        self.pin_cursor(ctx, t);
+        self.dialog = Some(Dialog::palette());
+    }
+
+    /// Alle Befehle für die Palette.
+    pub(crate) fn all_commands(&self) -> Vec<Command> {
+        Command::FIXED.to_vec()
+    }
+
+    // ------------------------------------------------------------------ Tastatur
+
+    pub(crate) fn handle_keys(&mut self, ctx: &egui::Context) {
+        if self.dialog.is_some() || ctx.memory(|m| m.focused().is_some()) {
+            return;
+        }
+        let events = ctx.input(|i| i.events.clone());
+        for ev in events {
+            match ev {
+                egui::Event::Key {
+                    key,
+                    pressed: true,
+                    modifiers,
+                    ..
+                } => {
+                    let cmd = if modifiers.command {
+                        match key {
+                            egui::Key::K => Some(Command::Palette),
+                            egui::Key::O => Some(Command::Folder),
+                            egui::Key::Comma => Some(Command::Settings),
+                            egui::Key::F => Some(Command::FineReview),
+                            egui::Key::Num0 => Some(Command::Manual),
+                            egui::Key::Num1 => Some(Command::Local),
+                            k => digit(k)
+                                .filter(|d| *d >= 2)
+                                .map(|d| Command::Provider(d - 2)),
+                        }
+                    } else if modifiers.alt {
+                        None
+                    } else {
+                        match key {
+                            egui::Key::Space => Some(Command::Preview),
+                            egui::Key::ArrowLeft => Some(Command::Left),
+                            egui::Key::ArrowRight => Some(Command::Right),
+                            egui::Key::ArrowUp => Some(Command::Up),
+                            egui::Key::ArrowDown => Some(Command::Down),
+                            egui::Key::Escape => {
+                                if self.detail.is_some() {
+                                    self.inspect(ctx, None);
+                                }
+                                None
+                            }
+                            _ => None,
+                        }
+                    };
+                    if let Some(cmd) = cmd {
+                        if cmd == Command::Palette
+                            || cmd == Command::Folder
+                            || cmd == Command::Settings
+                        {
+                            self.run_always(ctx, cmd);
+                        } else {
+                            self.run(ctx, cmd);
+                        }
+                    }
+                }
+                egui::Event::Text(t) => {
+                    let mut chars = t.chars();
+                    if let (Some(c), None) = (chars.next(), chars.next())
+                        && c != ' '
+                        && let Some(cmd) = Command::from_char(c)
+                    {
+                        if cmd == Command::Palette {
+                            self.open_palette(ctx);
+                        } else {
+                            self.run(ctx, cmd);
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn run_always(&mut self, ctx: &egui::Context, cmd: Command) {
+        match cmd {
+            Command::Palette => self.open_palette(ctx),
+            other => self.run(ctx, other),
+        }
+    }
+
+    // ------------------------------------------------------------------ Vorschaubilder
+
+    /// Großansicht und Nachbarn vorladen.
+    pub(crate) fn prefetch_detail(&mut self) {
+        let Some(d) = self.detail.clone() else { return };
+        let items = self.items();
+        if let Some(i) = items.iter().position(|n| *n == d) {
+            for j in [i + 1, i.wrapping_sub(1), i + 2] {
+                if let Some(p) = items.get(j).and_then(|n| self.path(n)) {
+                    self.textures.request(&p, DETAIL_PX);
+                }
+            }
+        }
+        let _ = GRID_PX;
+    }
+}
+
+impl BlitzbildApp {
+    pub(crate) fn icon_texture(&mut self, ctx: &egui::Context) -> egui::TextureHandle {
+        self.icon
+            .get_or_insert_with(|| {
+                let img = image::load_from_memory(crate::ICON_PNG)
+                    .map(|i| i.to_rgba8())
+                    .unwrap_or_default();
+                let color = egui::ColorImage::from_rgba_unmultiplied(
+                    [img.width() as usize, img.height() as usize],
+                    img.as_raw(),
+                );
+                ctx.load_texture("icon", color, egui::TextureOptions::LINEAR)
+            })
+            .clone()
+    }
+}
+
+fn digit(k: egui::Key) -> Option<u8> {
+    use egui::Key::*;
+    Some(match k {
+        Num0 => 0,
+        Num1 => 1,
+        Num2 => 2,
+        Num3 => 3,
+        Num4 => 4,
+        Num5 => 5,
+        Num6 => 6,
+        Num7 => 7,
+        Num8 => 8,
+        Num9 => 9,
+        _ => return None,
+    })
+}
+
+impl eframe::App for BlitzbildApp {
+    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        self.poll_background();
+        self.textures.pump(&ctx);
+        self.textures.begin_frame();
+        if let Some(cmd) = self.queued.take() {
+            self.run(&ctx, cmd);
+        }
+        self.handle_keys(&ctx);
+
+        let title = match self.library.folder() {
+            Some(f) => format!(
+                "{} · Blitzbild",
+                f.file_name()
+                    .map(|n| n.to_string_lossy())
+                    .unwrap_or_default()
+            ),
+            None => "Blitzbild".into(),
+        };
+        if title != self.title {
+            self.title = title.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+
+        self.chrome(ui);
+        egui::CentralPanel::default()
+            .frame(egui::Frame::NONE.fill(crate::theme::SHEET))
+            .show(ui, |ui| {
+                if self.detail.is_some() {
+                    self.detail_view(ui);
+                } else {
+                    self.grid(ui);
+                }
+            });
+        self.prefetch_detail();
+        self.dialogs(&ctx);
+        if self.loading.is_some() || self.exporting.is_some() {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+}

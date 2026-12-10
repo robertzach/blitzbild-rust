@@ -1,0 +1,49 @@
+<!--
+  Blitzbild – MSI-Installer (WiX Toolset v5, unsigniert).
+  Bauen:  wix build packaging/windows/blitzbild.wxs -arch x64 -d Version=0.1.0
+          -d ExePath=target/release/blitzbild.exe -o dist/Blitzbild-0.1.0-x64.msi
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs">
+  <Package Name="Blitzbild"
+           Manufacturer="Blitzbild für Windows"
+           Version="$(var.Version)"
+           UpgradeCode="8A3F6B1E-5C2D-4E7A-9B0F-2D6C1A4E8B73"
+           Scope="perMachine"
+           Compressed="yes"
+           Language="1031"
+           Codepage="1252">
+    <SummaryInformation Description="Blitzbild – der schnelle Kontaktbogen" />
+    <MajorUpgrade DowngradeErrorMessage="Eine neuere Version von Blitzbild ist bereits installiert." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Icon Id="BlitzbildIcon" SourceFile="assets\blitzbild.ico" />
+    <Property Id="ARPPRODUCTICON" Value="BlitzbildIcon" />
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/robertzach/blitzbild-rust" />
+    <Property Id="ARPNOMODIFY" Value="1" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="Blitzbild">
+        <Component Id="MainExecutable" Bitness="always64">
+          <File Id="BlitzbildExe" Source="$(var.ExePath)" Name="blitzbild.exe" KeyPath="yes">
+            <Shortcut Id="StartMenuShortcut"
+                      Directory="ProgramMenuFolder"
+                      Name="Blitzbild"
+                      Description="Der schnelle Kontaktbogen"
+                      WorkingDirectory="INSTALLFOLDER"
+                      Icon="BlitzbildIcon"
+                      Advertise="yes" />
+          </File>
+        </Component>
+        <Component Id="Licenses" Bitness="always64">
+          <File Id="License" Source="LICENSE" Name="LICENSE.txt" KeyPath="yes" />
+          <File Id="Notice" Source="THIRD_PARTY_NOTICES.md" Name="THIRD_PARTY_NOTICES.md" />
+        </Component>
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Main" Title="Blitzbild" Level="1">
+      <ComponentRef Id="MainExecutable" />
+      <ComponentRef Id="Licenses" />
+    </Feature>
+  </Package>
+</Wix>
