@@ -227,6 +227,13 @@ impl BlitzbildApp {
             Command::Manual,
             has_folder && mode == "manual",
         );
+        self.tool(
+            ui,
+            ctx,
+            "Lokal",
+            Command::Local,
+            has_folder && mode == "local",
+        );
         let providers: Vec<(String, String, bool)> = self
             .settings
             .providers
@@ -246,6 +253,36 @@ impl BlitzbildApp {
 
     fn progress(&mut self, ui: &mut Ui) {
         if !self.reviews.running {
+            if self.local.running {
+                let (done, total) = (self.local.processed, self.local.total.max(1));
+                let current = self.local.current.clone();
+                self.progress_row(ui, "Lokale Bewertung", &current, done, total, |app| {
+                    app.local.stop();
+                    app.status = "Lokale Bewertung angehalten".into();
+                });
+            } else if self.downloads.running {
+                let (label, done, total) = match self.downloads.current {
+                    Some((id, a, b)) => (
+                        blitzbild_analysis::models::spec(id).label.to_string(),
+                        a,
+                        b.max(1),
+                    ),
+                    None => ("Verbinde …".to_string(), 0, 1),
+                };
+                let text = format!(
+                    "{label} · {} von {} MB",
+                    done / 1_000_000,
+                    total.div_ceil(1_000_000)
+                );
+                let step = format!(
+                    "Modell {} von {}",
+                    (self.downloads.finished + 1).min(self.downloads.total),
+                    self.downloads.total
+                );
+                self.progress_row(ui, &step, &text, done as usize, total as usize, |app| {
+                    app.downloads.stop();
+                });
+            }
             return;
         }
         let name = self
@@ -283,6 +320,48 @@ impl BlitzbildApp {
                 .desired_height(4.0)
                 .fill(theme::CURSOR_YELLOW),
         );
+    }
+
+    fn progress_row(
+        &mut self,
+        ui: &mut Ui,
+        title: &str,
+        detail: &str,
+        done: usize,
+        total: usize,
+        stop: impl FnOnce(&mut Self),
+    ) {
+        let mut stopped = false;
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(title).strong().small());
+            ui.add(egui::Label::new(RichText::new(detail).small().color(theme::MUTED)).truncate());
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Stopp").clicked() {
+                    stopped = true;
+                }
+                if total > 1000 {
+                    ui.label(
+                        RichText::new(format!("{} %", done * 100 / total.max(1)))
+                            .small()
+                            .monospace(),
+                    );
+                } else {
+                    ui.label(
+                        RichText::new(format!("{done} von {total}"))
+                            .small()
+                            .monospace(),
+                    );
+                }
+            });
+        });
+        ui.add(
+            egui::ProgressBar::new(done as f32 / total.max(1) as f32)
+                .desired_height(4.0)
+                .fill(theme::CURSOR_YELLOW),
+        );
+        if stopped {
+            stop(self);
+        }
     }
 
     fn footer(&mut self, ui: &mut Ui, ctx: &egui::Context) {

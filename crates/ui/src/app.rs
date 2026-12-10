@@ -1,6 +1,7 @@
 //! Zustand und Logik des Hauptfensters.
 
 use crate::dialogs::{Dialog, Scope};
+use crate::local::{Downloads, Local};
 use crate::reviews::Reviews;
 use crate::settings::Settings;
 use crate::textures::{DETAIL_PX, GRID_PX, Textures};
@@ -64,6 +65,14 @@ pub struct BlitzbildApp {
     /// KI-Anbieter-Modus aktiv
     pub(crate) online: bool,
     pub(crate) title: String,
+    pub(crate) local: Local,
+    pub(crate) downloads: Downloads,
+    pub(crate) model_store: blitzbild_analysis::models::Store,
+    pub(crate) analysis_cache: blitzbild_analysis::Cache,
+    /// Serien: Name → (Nummer, Anzahl)
+    pub(crate) series: HashMap<String, (usize, usize)>,
+    /// letzte Meldung zum Modell-Download
+    pub(crate) model_message: Option<String>,
 }
 
 impl BlitzbildApp {
@@ -73,6 +82,7 @@ impl BlitzbildApp {
         let cache_dir = blitzbild_platform::cache_dir();
         let settings = Settings::load(&data_dir);
         let textures = Textures::new(ThumbCache::new(&cache_dir), cc.egui_ctx.clone());
+        let data_dir_for_models = data_dir.clone();
         let mut app = Self {
             library: Library::new(Store::new(&data_dir)),
             data_dir,
@@ -110,7 +120,18 @@ impl BlitzbildApp {
             review_cache: ReviewCache::new(&cache_dir),
             online: false,
             title: String::new(),
+            local: Local::default(),
+            downloads: Downloads::default(),
+            model_store: blitzbild_analysis::models::Store::new(&data_dir_for_models),
+            analysis_cache: blitzbild_analysis::Cache::new(&cache_dir),
+            series: HashMap::new(),
+            model_message: None,
         };
+        if app.settings.auto_models {
+            let missing = app.model_store.missing();
+            app.downloads
+                .start(app.model_store.clone(), missing, cc.egui_ctx.clone());
+        }
         let start = start_folder
             .or_else(|| app.settings.last_folder.clone())
             .filter(|p| p.is_dir());
@@ -138,6 +159,8 @@ impl BlitzbildApp {
         self.settings.save(&self.data_dir);
         self.reset_view();
         self.reviews.clear();
+        self.local.clear();
+        self.series.clear();
         self.online = false;
         self.library.close();
         self.busy = true;
@@ -168,7 +191,7 @@ impl BlitzbildApp {
         self.pan = egui::Vec2::ZERO;
     }
 
-    pub(crate) fn poll_background(&mut self) {
+    pub(crate) fn poll_background(&mut self, ctx: &egui::Context) {
         if let Some(rx) = &self.loading
             && let Ok((folder, result)) = rx.try_recv()
         {
@@ -185,6 +208,7 @@ impl BlitzbildApp {
                     };
                     self.after_mode_change();
                     self.sort_files();
+                    self.start_local(ctx);
                 }
                 Err(e) => {
                     self.status = "Ordner konnte nicht gelesen werden.".into();
@@ -207,6 +231,27 @@ impl BlitzbildApp {
                 }
                 Err(e) => self.errors.push(format!("Export fehlgeschlagen: {e}")),
             }
+        }
+        let local_was_running = self.local.running;
+        if self.local.pump() {
+            self.local_scores = self.local.scores(&self.settings.weights);
+            if !self.local.running {
+                self.series = self.local.series(&self.library.visible());
+                if self.order == Order::Local {
+                    self.sort_files();
+                }
+            }
+        }
+        if local_was_running && !self.local.running && self.library.mode() == Some("local") {
+            self.status = format!("Lokal · {} Bilder bewertet", self.local_scores.len());
+        }
+        let (reload, errors) = self.downloads.pump();
+        if let Some(e) = errors.into_iter().next() {
+            self.model_message = Some(e);
+        }
+        if reload {
+            self.local.reload_models();
+            self.start_local(ctx);
         }
         if let Some(e) = self.library.last_error.take() {
             self.errors.push(e);
@@ -232,6 +277,44 @@ impl BlitzbildApp {
         }
     }
 
+    /// Lokale Bewertung für alle sichtbaren Bilder starten (gespeicherte Werte zuerst).
+    pub(crate) fn start_local(&mut self, ctx: &egui::Context) {
+        let items: Vec<(String, PathBuf)> = self
+            .library
+            .visible()
+            .into_iter()
+            .filter_map(|n| self.path(&n).map(|p| (n, p)))
+            .collect();
+        self.local.start(
+            self.model_store.clone(),
+            self.analysis_cache.clone(),
+            items,
+            ctx.clone(),
+        );
+    }
+
+    pub(crate) fn set_local(&mut self) {
+        self.reviews.clear();
+        self.online = false;
+        self.ai_scores.clear();
+        self.library.set_mode("local");
+        self.book_order = false;
+        self.select_order(Order::Local);
+        self.status = if self.local.running {
+            "Lokale Bewertung läuft …".into()
+        } else {
+            format!("Lokal · {} Bilder bewertet", self.local_scores.len())
+        };
+    }
+
+    /// Gewichte geändert: Ranking neu berechnen.
+    pub(crate) fn weights_changed(&mut self) {
+        self.local_scores = self.local.scores(&self.settings.weights);
+        if self.order == Order::Local {
+            self.sort_files();
+        }
+    }
+
     /// Nach Ordner- oder Buchwechsel: gespeicherten Bewertungsmodus wiederherstellen.
     pub(crate) fn after_mode_change(&mut self) {
         self.order = Order::Name;
@@ -239,6 +322,11 @@ impl BlitzbildApp {
         self.reviews.clear();
         self.ai_scores.clear();
         let mode = self.library.mode().unwrap_or("manual").to_string();
+        if mode == "local" {
+            self.order = Order::Local;
+            self.book_order = false;
+            self.status = "Lokale Bewertung".into();
+        }
         if let Some(profile) = self
             .settings
             .providers
@@ -653,7 +741,8 @@ impl BlitzbildApp {
             Command::Provider(i) => {
                 has_folder && (i as usize) < self.settings.providers.len() && !self.reviews.running
             }
-            Command::Local | Command::FineReview => false,
+            Command::Local => has_folder,
+            Command::FineReview => false,
             Command::Rank => {
                 has_folder && (!self.ai_scores.is_empty() || !self.local_scores.is_empty())
             }
@@ -699,7 +788,8 @@ impl BlitzbildApp {
             Command::Folder => self.choose_folder(),
             Command::Manual => self.set_manual(),
             Command::Provider(i) => self.begin_review(i as usize),
-            Command::Local | Command::FineReview => {}
+            Command::Local => self.set_local(),
+            Command::FineReview => {}
             Command::Name => self.select_order(Order::Name),
             Command::Rank => {
                 let o = if self.online && !self.ai_scores.is_empty() {
@@ -935,7 +1025,7 @@ fn digit(k: egui::Key) -> Option<u8> {
 impl eframe::App for BlitzbildApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.poll_background();
+        self.poll_background(&ctx);
         self.textures.pump(&ctx);
         self.textures.begin_frame();
         if let Some(cmd) = self.queued.take() {
@@ -969,7 +1059,11 @@ impl eframe::App for BlitzbildApp {
             });
         self.prefetch_detail();
         self.dialogs(&ctx);
-        if self.loading.is_some() || self.exporting.is_some() {
+        if self.loading.is_some()
+            || self.exporting.is_some()
+            || self.local.running
+            || self.downloads.running
+        {
             ctx.request_repaint_after(std::time::Duration::from_millis(100));
         }
     }

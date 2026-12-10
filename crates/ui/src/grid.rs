@@ -321,6 +321,15 @@ impl BlitzbildApp {
                 if private {
                     ui.label("🔒").on_hover_text("KI-Sperre");
                 }
+                if let Some((k, n)) = self.series.get(name) {
+                    ui.label(
+                        RichText::new(format!("S{k}"))
+                            .small()
+                            .monospace()
+                            .color(theme::MUTED),
+                    )
+                    .on_hover_text(format!("Serie {k} · {n} ähnliche Bilder"));
+                }
                 if let Some(p) = position {
                     ui.label(
                         RichText::new(format!("{:02}", p + 1))

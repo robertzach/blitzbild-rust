@@ -531,6 +531,9 @@ impl BlitzbildApp {
                 });
             });
             ui.add_space(6.0);
+            ui.collapsing("Lokale Bewertung", |ui| {
+                self.local_settings_ui(ctx, ui);
+            });
             ui.collapsing("Speicherorte und Cache", |ui| {
                 ui.label(RichText::new(format!("Daten: {}", self.data_dir.display())).small().color(theme::MUTED));
                 ui.label(RichText::new(format!("Cache: {}", self.cache_dir.display())).small().color(theme::MUTED));
@@ -540,9 +543,134 @@ impl BlitzbildApp {
                         self.errors.push(format!("Cache konnte nicht geleert werden: {e}"));
                     }
                 }
+                if ui.button("Messwerte der lokalen Bewertung löschen").clicked()
+                    && let Err(e) = self.analysis_cache.clear() {
+                        self.errors.push(format!("Cache konnte nicht geleert werden: {e}"));
+                    }
             });
         });
         keep && !r.should_close()
+    }
+
+    fn local_settings_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        use blitzbild_analysis::models::{MODELS, State};
+        ui.label(
+            RichText::new("Gewichte (Prozent; fehlende Signale werden ausgelassen)")
+                .small()
+                .color(theme::MUTED),
+        );
+        let mut changed = false;
+        let w = &mut self.settings.weights;
+        egui::Grid::new("weights").num_columns(2).show(ui, |ui| {
+            for (label, v) in [
+                ("Komposition", &mut w.composition),
+                ("Ästhetik", &mut w.aesthetic),
+                ("Schärfe", &mut w.sharpness),
+                ("Augen und Gesichter", &mut w.eyes),
+                ("Belichtung", &mut w.exposure),
+            ] {
+                ui.label(label);
+                changed |= ui
+                    .add(egui::Slider::new(v, 0.0..=60.0).step_by(1.0).suffix(" %"))
+                    .changed();
+                ui.end_row();
+            }
+        });
+        ui.horizontal(|ui| {
+            if ui.button("Standard").clicked() {
+                self.settings.weights = Default::default();
+                changed = true;
+            }
+        });
+        if changed {
+            self.settings.save(&self.data_dir);
+            self.weights_changed();
+        }
+        ui.add_space(6.0);
+        ui.label(RichText::new("Modelle").strong());
+        egui::Grid::new("models")
+            .num_columns(3)
+            .striped(true)
+            .show(ui, |ui| {
+                for s in MODELS {
+                    let state = self.model_store.state(s.id);
+                    ui.label(s.label)
+                        .on_hover_text(format!("{} · Lizenz {}", s.source, s.license));
+                    ui.label(
+                        RichText::new(if s.size >= 1_000_000 {
+                            format!("{} MB", s.size / 1_000_000)
+                        } else {
+                            format!("{} KB", s.size.div_ceil(1000))
+                        })
+                        .small()
+                        .color(theme::MUTED),
+                    );
+                    ui.label(match state {
+                        State::Ready => RichText::new("✔ geladen").color(theme::CURSOR_YELLOW),
+                        State::Missing => RichText::new("fehlt").color(theme::MUTED),
+                        State::Unavailable => {
+                            RichText::new("noch nicht freigegeben").color(theme::MUTED)
+                        }
+                    });
+                    ui.end_row();
+                }
+            });
+        for e in self.local.load_errors() {
+            ui.label(
+                RichText::new(format!("⚠ {e}"))
+                    .small()
+                    .color(theme::SELECTION_RED),
+            );
+        }
+        if let Some(m) = &self.model_message {
+            ui.label(
+                RichText::new(format!("⚠ {m}"))
+                    .small()
+                    .color(theme::SELECTION_RED),
+            );
+        }
+        ui.horizontal(|ui| {
+            let missing = self.model_store.missing();
+            if ui
+                .add_enabled(
+                    !missing.is_empty() && !self.downloads.running,
+                    egui::Button::new("Fehlende Modelle laden"),
+                )
+                .clicked()
+            {
+                self.model_message = None;
+                self.downloads
+                    .start(self.model_store.clone(), missing, ctx.clone());
+            }
+            if ui
+                .add_enabled(
+                    !self.downloads.running,
+                    egui::Button::new("Modelle löschen"),
+                )
+                .clicked()
+            {
+                self.local.stop();
+                if let Err(e) = self.model_store.remove_all() {
+                    self.errors
+                        .push(format!("Modelle konnten nicht gelöscht werden: {e}"));
+                }
+                self.local.reload_models();
+            }
+            if ui
+                .checkbox(
+                    &mut self.settings.auto_models,
+                    "beim Start automatisch laden",
+                )
+                .changed()
+            {
+                self.settings.save(&self.data_dir);
+            }
+        });
+        ui.label(
+            RichText::new(format!("Ordner: {}", self.model_store.dir().display()))
+                .small()
+                .color(theme::MUTED),
+        );
     }
 
     fn begin_ui(&mut self, ctx: &egui::Context, index: usize, scope: &mut Scope) -> bool {

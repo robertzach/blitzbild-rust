@@ -1,0 +1,50 @@
+name: Modelle prüfen
+
+# Lädt alle Modelle der lokalen Bewertung von ihren Quellen, gibt die SHA-256-Werte aus
+# (für crates/analysis/src/models.rs) und testet sie mit Beispielbildern.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "crates/analysis/**"
+      - ".github/workflows/models.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  models:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Modelle laden
+        run: |
+          mkdir -p "$RUNNER_TEMP/data/models"
+          cd "$RUNNER_TEMP/data/models"
+          grep -E '^\s+(file|url):' "$GITHUB_WORKSPACE/crates/analysis/src/models.rs" \
+            | sed -E 's/^\s+(file|url): "(.*)",$/\2/' | paste - - | while read -r file url; do
+              echo "::group::$file"
+              curl -fsSL --retry 3 -o "$file" "$url"
+              ls -l "$file"
+              echo "::endgroup::"
+            done
+          echo "### SHA-256" >> "$GITHUB_STEP_SUMMARY"
+          sha256sum * | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Beispielbilder
+        run: |
+          mkdir -p "$RUNNER_TEMP/whl" "$RUNNER_TEMP/images"
+          pip download scikit-image --no-deps --only-binary=:all: -d "$RUNNER_TEMP/whl" -q
+          python3 -I -c "
+          import zipfile, glob, sys
+          z = zipfile.ZipFile(glob.glob(sys.argv[1] + '/*.whl')[0])
+          for n in ['astronaut.png', 'coffee.png']:
+              open(sys.argv[2] + '/' + n, 'wb').write(z.read('skimage/data/' + n))
+          " "$RUNNER_TEMP/whl" "$RUNNER_TEMP/images"
+      - name: Test mit echten Modellen
+        env:
+          BLITZBILD_DATA_DIR: ${{ runner.temp }}/data
+          BLITZBILD_TEST_IMAGES: ${{ runner.temp }}/images
+          BLITZBILD_MODELS_UNCHECKED: "1"
+        run: cargo test --release -p blitzbild-analysis --test models -- --ignored --nocapture

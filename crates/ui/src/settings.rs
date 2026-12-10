@@ -9,6 +9,10 @@ pub struct Settings {
     pub last_folder: Option<PathBuf>,
     pub tile_width: f32,
     pub providers: Vec<blitzbild_ai::Profile>,
+    /// Gewichte der lokalen Bewertung
+    pub weights: blitzbild_core::ranking::Weights,
+    /// Modelle beim Start automatisch laden
+    pub auto_models: bool,
 }
 
 impl Default for Settings {
@@ -17,6 +21,8 @@ impl Default for Settings {
             last_folder: None,
             tile_width: 205.0,
             providers: blitzbild_ai::Profile::defaults(),
+            weights: Default::default(),
+            auto_models: true,
         }
     }
 }

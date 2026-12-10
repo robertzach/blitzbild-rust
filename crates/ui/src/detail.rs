@@ -168,6 +168,11 @@ impl BlitzbildApp {
         ui.horizontal(|ui| {
             ui.vertical(|ui| {
                 ui.add(egui::Label::new(RichText::new(name).strong()).truncate());
+                if let Some(line) = self.local_line(name) {
+                    ui.add(
+                        egui::Label::new(RichText::new(line).small().color(theme::MUTED)).wrap(),
+                    );
+                }
                 if let Some(line) = self.verdict_line(name) {
                     ui.add(
                         egui::Label::new(RichText::new(line).small().color(theme::MUTED)).wrap(),
@@ -234,6 +239,18 @@ impl BlitzbildApp {
     }
 
     /// Zeile mit KI-Urteil in der Großansicht (ab Phase 2).
+    pub(crate) fn local_line(&self, name: &str) -> Option<String> {
+        let m = self.local.values.get(name)?;
+        let mut line = match self.local_scores.get(name) {
+            Some(s) => format!("Lokal · {s}/100 · {}", m.summary()),
+            None => format!("Lokal · {}", m.summary()),
+        };
+        if let Some((k, n)) = self.series.get(name) {
+            line += &format!(" · Serie {k} ({n} Bilder)");
+        }
+        Some(line)
+    }
+
     pub(crate) fn verdict_line(&self, name: &str) -> Option<String> {
         if !self.online || self.library.is_private(name) {
             return None;

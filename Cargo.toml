@@ -16,6 +16,7 @@ blitzbild-imaging = { path = "crates/imaging" }
 blitzbild-platform = { path = "crates/platform" }
 blitzbild-ui = { path = "crates/ui" }
 blitzbild-ai = { path = "crates/ai" }
+blitzbild-analysis = { path = "crates/analysis" }
 
 anyhow = "1"
 thiserror = "2"

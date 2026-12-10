@@ -6,6 +6,7 @@ mod chrome;
 mod detail;
 mod dialogs;
 mod grid;
+mod local;
 mod reviews;
 mod settings;
 mod textures;
