@@ -1,13 +1,20 @@
-//! Betriebssystem-Anbindung. Unter Windows:
-//! * Daten: `%APPDATA%\Blitzbild\` (Auswahl, Bücher, Einstellungen)
-//! * Cache: `%LOCALAPPDATA%\Blitzbild\cache\` (Vorschaubilder, Bewertungen, Modelle)
+//! Betriebssystem-Anbindung.
+//! * Windows: Daten `%APPDATA%\Blitzbild\`, Cache `%LOCALAPPDATA%\Blitzbild\cache\`
+//! * macOS: Daten `~/Library/Application Support/at.robertzach.Blitzbild/`,
+//!   Cache `~/Library/Caches/at.robertzach.Blitzbild/`
 
 use std::path::{Path, PathBuf};
 
 pub const APP_NAME: &str = "Blitzbild";
 
 fn dirs() -> Option<directories::ProjectDirs> {
-    directories::ProjectDirs::from("", "", APP_NAME)
+    // macOS: eigene Kennung, damit die Swift-Version daneben laufen kann
+    // (~/Library/Application Support/at.robertzach.Blitzbild)
+    if cfg!(target_os = "macos") {
+        directories::ProjectDirs::from("at", "robertzach", APP_NAME)
+    } else {
+        directories::ProjectDirs::from("", "", APP_NAME)
+    }
 }
 
 /// Ordner für dauerhafte Daten (Roaming unter Windows).
@@ -54,6 +61,8 @@ pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
     d.pick_folder()
 }
 
+#[cfg(target_os = "macos")]
+pub mod imageio;
 /// API-Schlüssel im Anmeldeinformationsspeicher des Systems
 /// (Windows: Anmeldeinformationsverwaltung, Eintrag „Blitzbild“ / Anbieter-ID).
 #[cfg(windows)]

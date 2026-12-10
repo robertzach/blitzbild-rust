@@ -1,5 +1,12 @@
 //! Alle Befehle mit Taste und Titel (für Tastatur und Befehlspalette).
 
+/// Befehlstaste in Tastenkürzel-Beschriftungen: ⌘ unter macOS, sonst Strg.
+pub const MOD: &str = if cfg!(target_os = "macos") {
+    "⌘"
+} else {
+    "Strg+"
+};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
     Preview,
@@ -104,24 +111,24 @@ impl Command {
             Command::Protect => "L".into(),
             Command::Rank => "K".into(),
             Command::Name => "N".into(),
-            Command::Manual => "Strg+0".into(),
-            Command::Local => "Strg+1".into(),
+            Command::Manual => format!("{MOD}0"),
+            Command::Local => format!("{MOD}1"),
             Command::Provider(i) => {
                 if i < 8 {
-                    format!("Strg+{}", i + 2)
+                    format!("{MOD}{}", i + 2)
                 } else {
                     String::new()
                 }
             }
-            Command::FineReview => "Strg+F".into(),
+            Command::FineReview => format!("{MOD}F"),
             Command::Book => "J".into(),
             Command::MarkVariant => "M".into(),
             Command::CompareVariants => "C".into(),
             Command::Export => "E".into(),
             Command::OpenExport => "F".into(),
-            Command::Folder => "Strg+O".into(),
-            Command::Settings => "Strg+,".into(),
-            Command::Palette => "Strg+K".into(),
+            Command::Folder => format!("{MOD}O"),
+            Command::Settings => format!("{MOD},"),
+            Command::Palette => format!("{MOD}K"),
         }
     }
 
