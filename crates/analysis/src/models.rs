@@ -13,7 +13,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ModelId {
     Faces,
-    Eyes,
     Persons,
     Saliency,
     Clip,
@@ -43,16 +42,6 @@ pub const MODELS: &[Spec] = &[
         size: 232_589,
         license: "MIT",
         source: "OpenCV Zoo, ShiqiYu/libfacedetection.train",
-    },
-    Spec {
-        id: ModelId::Eyes,
-        label: "Augen offen/zu (open-closed-eye-0001)",
-        file: "open_closed_eye.onnx",
-        url: "https://storage.openvinotoolkit.org/repositories/open_model_zoo/public/2022.1/open-closed-eye-0001/open_closed_eye.onnx",
-        sha256: Some("4daa100034482525a26c9afb9297c16580a531189e66e3d2b2ac7d32becfd593"),
-        size: 46_164,
-        license: "Apache-2.0",
-        source: "OpenVINO Open Model Zoo",
     },
     Spec {
         id: ModelId::Persons,

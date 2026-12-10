@@ -18,7 +18,7 @@ use blitzbild_core::geometry::{self, Gray, Subject};
 use blitzbild_core::ranking::Signals;
 use image::RgbaImage;
 use models::{ModelId, Store};
-use nets::{Aesthetic, EyeClassifier, Face, FaceDetector, PersonDetector, Rect, Saliency};
+use nets::{Aesthetic, Face, FaceDetector, PersonDetector, Rect, Saliency};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -142,7 +142,6 @@ impl Measurement {
 #[derive(Default)]
 pub struct Analyzer {
     faces: Option<FaceDetector>,
-    eyes: Option<EyeClassifier>,
     persons: Option<PersonDetector>,
     saliency: Option<Saliency>,
     aesthetic: Option<Aesthetic>,
@@ -164,12 +163,6 @@ impl Analyzer {
             match FaceDetector::load(&store.path(ModelId::Faces)) {
                 Ok(n) => a.faces = Some(n),
                 Err(e) => errors.push(err(ModelId::Faces, e)),
-            }
-        }
-        if store.ready(ModelId::Eyes) {
-            match EyeClassifier::load(&store.path(ModelId::Eyes)) {
-                Ok(n) => a.eyes = Some(n),
-                Err(e) => errors.push(err(ModelId::Eyes, e)),
             }
         }
         if store.ready(ModelId::Persons) {
@@ -200,9 +193,6 @@ impl Analyzer {
         if self.faces.is_some() {
             v.push("faces".into());
         }
-        if self.eyes.is_some() && self.faces.is_some() {
-            v.push("eyes".into());
-        }
         if self.persons.is_some() {
             v.push("persons".into());
         }
@@ -231,17 +221,7 @@ impl Analyzer {
         // Modelle
         if let Some(n) = &self.faces {
             match n.detect(img) {
-                Ok(mut faces) => {
-                    if let Some(eyes) = &self.eyes {
-                        for f in &mut faces {
-                            if let Err(e) = eyes.check(img, f) {
-                                notes.push(note("Augen", e));
-                                break;
-                            }
-                        }
-                    }
-                    m.faces = faces;
-                }
+                Ok(faces) => m.faces = faces,
                 Err(e) => notes.push(note("Gesichter", e)),
             }
         }

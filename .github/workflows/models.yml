@@ -42,14 +42,6 @@ jobs:
           for n in ['astronaut.png', 'coffee.png']:
               open(sys.argv[2] + '/' + n, 'wb').write(z.read('skimage/data/' + n))
           " "$RUNNER_TEMP/whl" "$RUNNER_TEMP/images"
-      - name: Augenmodell, Rohwerte (Fehlersuche)
-        run: |
-          cargo run --release -q -p blitzbild-analysis --example eyeprobe -- \
-            "$RUNNER_TEMP/data/models/open_closed_eye.onnx" "$RUNNER_TEMP/images/astronaut.png" 0.3935 0.2052 0.4789 0.2049
-      - name: Augenmodell mit onnxruntime (Fehlersuche)
-        run: |
-          pip install -q onnx onnxruntime pillow numpy
-          python3 tools/eyeprobe.py "$RUNNER_TEMP/data/models/open_closed_eye.onnx" "$RUNNER_TEMP/images/astronaut.png" 0.3935 0.2052 0.4789 0.2049
       - name: Test mit echten Modellen
         env:
           BLITZBILD_DATA_DIR: ${{ runner.temp }}/data
@@ -62,7 +54,6 @@ jobs:
         with:
           name: models-small
           path: |
-            ${{ runner.temp }}/data/models/open_closed_eye.onnx
             ${{ runner.temp }}/data/models/face_detection_yunet_2023mar.onnx
             ${{ runner.temp }}/data/models/sa_0_4_vit_b_32_linear.pth
           retention-days: 7

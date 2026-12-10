@@ -1,12 +1,12 @@
-# Blitzbild für Windows
+# Blitzbild für Windows und macOS
 
 Der schnelle Kontaktbogen, neu gebaut in Rust. Bildordner per Tastatur sichten,
 die besten Bilder fürs Fotobuch auswählen, ähnliche Aufnahmen vergleichen und die
 Auswahl in einen neuen Ordner kopieren.
 
 Neuumsetzung von [Blitzbild für macOS](https://github.com/cmagnussen/blitzbild-app)
-(Swift, MIT) mit eigenem Icon. Zielplattform ist zuerst Windows; der Code läuft
-auch unter Linux und macOS.
+(Swift, MIT) mit eigenem Icon. Gebaut wird für Windows (x64) und macOS (Apple
+Silicon); der Code läuft auch unter Linux.
 
 ## Installieren
 
@@ -22,6 +22,13 @@ Getaggte Versionen (`v0.1.0` …) erscheinen als Release-Entwurf.
 Installer und EXE sind **nicht signiert**. Windows SmartScreen meldet deshalb beim
 ersten Start „Der Computer wurde durch Windows geschützt“: auf **Weitere
 Informationen** und dann **Trotzdem ausführen** klicken.
+
+**macOS (Apple Silicon, ab macOS 12):** Artefakt `Blitzbild-<Version>-macos-arm64`
+mit `Blitzbild-<Version>-arm64.dmg`. DMG öffnen, Blitzbild in „Programme“ ziehen.
+Die App ist nur ad hoc signiert und nicht notarisiert: beim ersten Start
+Rechtsklick → **Öffnen**, oder unter **Systemeinstellungen → Datenschutz &
+Sicherheit → Trotzdem öffnen** freigeben. Sie hat die Kennung
+`at.robertzach.blitzbild` und läuft unabhängig neben der Swift-Version.
 
 ## Bedienung
 
@@ -54,13 +61,12 @@ Informationen** und dann **Trotzdem ausführen** klicken.
 **Stufe 1, lokal.** Läuft beim Öffnen eines Ordners im Hintergrund, ohne Netzwerk:
 Schärfe (Laplace), Belichtung (Histogramm), Serien und Beinahe-Duplikate (pHash,
 `S1`, `S2` … an der Kachel), Komposition wie in der macOS-Version (Kanten und Motive
-auf goldenem Schnitt bzw. Diagonalen). Mit Modellen kommen Gesichter (YuNet), Augen
-offen/zu (open-closed-eye-0001), Personen (YOLOX-Nano), Hauptmotiv (U²-Netp) und
+auf goldenem Schnitt bzw. Diagonalen). Mit Modellen kommen Gesichter (YuNet), Personen (YOLOX-Nano), Hauptmotiv (U²-Netp) und
 Ästhetik (CLIP ViT-B/32 + LAION Aesthetic Predictor) dazu. Die Modelle werden beim
 ersten Start geladen und per SHA-256 geprüft; ohne sie arbeitet Blitzbild mit den
 übrigen Signalen. Gewichte (Start: Komposition 25, Ästhetik 30, Schärfe 20, Augen 15,
-Belichtung 10) lassen sich in den Einstellungen ändern. Geschlossene Augen und
-deutliche Unschärfe ziehen ab.
+Belichtung 10) lassen sich in den Einstellungen ändern. Deutliche Unschärfe
+zieht ab. Die Erkennung geschlossener Augen ist noch offen (siehe Stand).
 
 **Stufe 2, KI (optional).** `Strg+F` schickt die besten Kandidaten der lokalen
 Bewertung (10 % des Ordners, mindestens 10, höchstens 50) an einen KI-Anbieter.
@@ -97,6 +103,11 @@ EXIF-Ausrichtung wird beachtet.
 | Messwerte, KI-Bewertungen | `%LOCALAPPDATA%\Blitzbild\cache\analysis\`, `…\reviews\` |
 | KI-Schlüssel | Windows-Anmeldeinformationsspeicher, Dienst `Blitzbild` |
 
+Unter macOS liegen Daten und Modelle in
+`~/Library/Application Support/at.robertzach.Blitzbild/`, Caches in
+`~/Library/Caches/at.robertzach.Blitzbild/`, Schlüssel im Schlüsselbund
+(Dienst `Blitzbild`). HEIC und AVIF liest dort ImageIO.
+
 Das JSON-Format der Ordnerdateien ist in `crates/core/src/state.rs` beschrieben.
 
 ## Aufbau
@@ -113,6 +124,7 @@ Cargo-Workspace nach dem Muster des ArtCraft Launchers, nur mit Crates von crate
 | `crates/ui` | Oberfläche mit egui/eframe auf wgpu (DirectX 12/Vulkan) |
 | `apps/blitzbild` | Startprogramm, Icon |
 | `packaging/windows` | WiX-Definition für den MSI-Installer |
+| `packaging/macos` | Info.plist und Skript für App-Bundle und DMG |
 
 ## Bauen
 
@@ -129,13 +141,22 @@ cargo build --release -p blitzbild
 wix build packaging/windows/blitzbild.wxs -arch x64 -d Version=0.1.0 -d ExePath=target/release/blitzbild.exe -o dist/Blitzbild-0.1.0-x64.msi
 ```
 
+DMG lokal (macOS mit Xcode-Kommandozeilenwerkzeugen):
+
+```sh
+rustup target add aarch64-apple-darwin
+packaging/macos/build-dmg.sh
+```
+
 ## Stand
 
 - [x] Phase 1–2: Gerüst, Kontaktbogen, Großansicht, Tastatur, Auswahl, Best Shot, Aussortieren, Overlays, Bücher, Export, Befehlspalette, MSI
 - [x] Phase 3: KI-Anbieter (OpenAI-kompatibel für LM Studio, Ollama, LiteLLM, OpenRouter, OpenAI; Anthropic nativ), Schlüssel im Windows-Anmeldeinformationsspeicher, Variantenvergleich
 - [x] Phase 4: Lokale Bewertung Stufe 1 (Schärfe, Belichtung, pHash-Serien, Komposition; YOLOX-Nano und U²-Netp geprüft)
-- [ ] Prüfwerte für YuNet, Augenmodell, CLIP und LAION-Ästhetik eintragen: Workflow „Modelle prüfen“ lädt sie und gibt die SHA-256-Werte aus
+- [x] Prüfwerte aller Modelle eingetragen; Workflow „Modelle prüfen“ testet sie mit Beispielbildern
+- [ ] Erkennung geschlossener Augen: das OpenVINO-Modell lieferte mit rten unbrauchbare Werte und seine Quelle war nicht erreichbar; Ersatz offen
 - [x] Phase 5: Stufe 2 (KI-Feinbewertung der besten Bilder), HEIC/AVIF über WIC
+- [x] macOS: App-Bundle und DMG für Apple Silicon (unsigniert), ImageIO, ⌘-Kürzel
 
 ## Lizenz
 

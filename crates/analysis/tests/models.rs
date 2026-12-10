@@ -14,7 +14,7 @@ fn real_models_on_sample_images() {
     assert!(a.load_errors.is_empty(), "{:?}", a.load_errors);
     assert_eq!(
         a.signature(),
-        ["faces", "eyes", "persons", "saliency", "aesthetic"]
+        ["faces", "persons", "saliency", "aesthetic"]
             .map(String::from)
             .to_vec()
     );

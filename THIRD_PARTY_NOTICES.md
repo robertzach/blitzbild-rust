@@ -54,7 +54,6 @@ den Quellen der jeweiligen Projekte und prüft sie per SHA-256.
 | Modell | Quelle | Lizenz |
 |---|---|---|
 | YuNet (face_detection_yunet_2023mar) | OpenCV Zoo / ShiqiYu libfacedetection.train | MIT |
-| open-closed-eye-0001 | OpenVINO Open Model Zoo | Apache-2.0 |
 | YOLOX-Nano | Megvii-BaseDetection/YOLOX | Apache-2.0 |
 | U²-Netp | xuebinqin/U-2-Net (ONNX-Export: danielgatis/rembg) | Apache-2.0 |
 | CLIP ViT-B/32 (Bildteil, quantisiert) | OpenAI CLIP (ONNX-Export: Xenova/clip-vit-base-patch32) | MIT |
