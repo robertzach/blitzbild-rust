@@ -53,3 +53,37 @@ pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
     }
     d.pick_folder()
 }
+
+/// API-Schlüssel im Anmeldeinformationsspeicher des Systems
+/// (Windows: Anmeldeinformationsverwaltung, Eintrag „Blitzbild“ / Anbieter-ID).
+pub mod secrets {
+    const SERVICE: &str = "Blitzbild";
+
+    fn entry(account: &str) -> Result<keyring::Entry, String> {
+        keyring::Entry::new(SERVICE, account)
+            .map_err(|e| format!("Anmeldeinformationsspeicher nicht verfügbar: {e}"))
+    }
+
+    /// Schlüssel lesen; `Ok(None)`, wenn keiner hinterlegt ist.
+    pub fn get(account: &str) -> Result<Option<String>, String> {
+        match entry(account)?.get_password() {
+            Ok(k) if !k.is_empty() => Ok(Some(k)),
+            Ok(_) => Ok(None),
+            Err(keyring::Error::NoEntry) => Ok(None),
+            Err(e) => Err(format!("Schlüssel konnte nicht gelesen werden: {e}")),
+        }
+    }
+
+    pub fn set(account: &str, key: &str) -> Result<(), String> {
+        entry(account)?
+            .set_password(key)
+            .map_err(|e| format!("Schlüssel konnte nicht gespeichert werden: {e}"))
+    }
+
+    pub fn delete(account: &str) -> Result<(), String> {
+        match entry(account)?.delete_credential() {
+            Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+            Err(e) => Err(format!("Schlüssel konnte nicht gelöscht werden: {e}")),
+        }
+    }
+}

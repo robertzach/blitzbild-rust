@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 pub struct Settings {
     pub last_folder: Option<PathBuf>,
     pub tile_width: f32,
+    pub providers: Vec<blitzbild_ai::Profile>,
 }
 
 impl Default for Settings {
@@ -15,6 +16,7 @@ impl Default for Settings {
         Self {
             last_folder: None,
             tile_width: 205.0,
+            providers: blitzbild_ai::Profile::defaults(),
         }
     }
 }

@@ -296,7 +296,18 @@ impl BlitzbildApp {
             .file_stem()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
-        ui.scope_builder(UiBuilder::new().max_rect(caption_rect), |ui| {
+        let mut name_rect = caption_rect;
+        if let Some(sc) = score {
+            painter.text(
+                caption_rect.right_top() + vec2(0.0, 7.0),
+                Align2::RIGHT_CENTER,
+                sc.to_string(),
+                FontId::monospace(10.5),
+                theme::MUTED,
+            );
+            name_rect.max.x -= 26.0;
+        }
+        ui.scope_builder(UiBuilder::new().max_rect(name_rect), |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
                 if variant {
@@ -321,19 +332,7 @@ impl BlitzbildApp {
                 if active {
                     text = text.strong().color(Color32::WHITE);
                 }
-                if let Some(s) = score {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        ui.label(
-                            RichText::new(s.to_string())
-                                .small()
-                                .monospace()
-                                .color(theme::MUTED),
-                        );
-                        ui.add(egui::Label::new(text).truncate());
-                    });
-                } else {
-                    ui.add(egui::Label::new(text).truncate());
-                }
+                ui.add(egui::Label::new(text).truncate());
             });
         });
     }

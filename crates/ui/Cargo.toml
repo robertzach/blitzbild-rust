@@ -9,6 +9,7 @@ license.workspace = true
 blitzbild-core.workspace = true
 blitzbild-imaging.workspace = true
 blitzbild-platform.workspace = true
+blitzbild-ai.workspace = true
 eframe.workspace = true
 egui.workspace = true
 image.workspace = true

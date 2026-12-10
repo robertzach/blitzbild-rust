@@ -234,7 +234,25 @@ impl BlitzbildApp {
     }
 
     /// Zeile mit KI-Urteil in der Großansicht (ab Phase 2).
-    pub(crate) fn verdict_line(&self, _name: &str) -> Option<String> {
-        None
+    pub(crate) fn verdict_line(&self, name: &str) -> Option<String> {
+        if !self.online || self.library.is_private(name) {
+            return None;
+        }
+        let v = self.reviews.values.get(name)?;
+        let provider = self
+            .reviews
+            .profile
+            .as_ref()
+            .map(|p| p.name.as_str())
+            .unwrap_or("KI");
+        Some(format!(
+            "{provider} · {}/100 (Moment {}, Komposition {}, Licht {}, Ausführung {}) · {}",
+            v.score(),
+            v.moment,
+            v.composition,
+            v.light,
+            v.craft,
+            v.reason
+        ))
     }
 }

@@ -6,9 +6,11 @@ mod chrome;
 mod detail;
 mod dialogs;
 mod grid;
+mod reviews;
 mod settings;
 mod textures;
 pub mod theme;
+mod variants;
 mod widgets;
 
 pub use app::BlitzbildApp;

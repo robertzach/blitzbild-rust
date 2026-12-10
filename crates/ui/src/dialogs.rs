@@ -2,9 +2,56 @@
 
 use crate::app::BlitzbildApp;
 use crate::theme;
+use crate::variants::VariantState;
 use crate::widgets::keycap;
+use blitzbild_ai::{Kind, Profile};
 use blitzbild_core::{Command, Library};
+use crossbeam_channel::Receiver;
 use egui::{Id, Key, Modal, RichText};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    Single,
+    Selection,
+    Folder,
+}
+
+pub struct SettingsState {
+    pub selected: usize,
+    pub draft: Profile,
+    pub key_input: String,
+    pub key_stored: Option<bool>,
+    pub models: Vec<String>,
+    pub busy: Option<Receiver<Result<Outcome, String>>>,
+    pub message: String,
+}
+
+pub enum Outcome {
+    Models(Vec<String>),
+    Tested(String),
+}
+
+impl SettingsState {
+    pub fn new(providers: &[Profile], selected: usize) -> Self {
+        let selected = selected.min(providers.len().saturating_sub(1));
+        let draft = providers
+            .get(selected)
+            .cloned()
+            .unwrap_or_else(|| Profile::defaults()[0].clone());
+        let key_stored = blitzbild_platform::secrets::get(&draft.id)
+            .ok()
+            .map(|k| k.is_some());
+        Self {
+            selected,
+            draft,
+            key_input: String::new(),
+            key_stored,
+            models: Vec::new(),
+            busy: None,
+            message: String::new(),
+        }
+    }
+}
 
 pub enum Dialog {
     Palette {
@@ -17,7 +64,12 @@ pub enum Dialog {
         name: String,
         goal: String,
     },
-    Settings,
+    Settings(Box<SettingsState>),
+    BeginReview {
+        index: usize,
+        scope: Scope,
+    },
+    Variants(Box<VariantState>),
 }
 
 impl Dialog {
@@ -83,7 +135,9 @@ impl BlitzbildApp {
                 focus,
             } => self.palette_ui(ctx, query, index, focus),
             Dialog::Book { id, name, goal } => self.book_ui(ctx, id, name, goal),
-            Dialog::Settings => self.settings_ui(ctx),
+            Dialog::Settings(state) => self.settings_ui(ctx, state),
+            Dialog::BeginReview { index, scope } => self.begin_ui(ctx, *index, scope),
+            Dialog::Variants(state) => self.variants_ui(ctx, state),
         };
         if keep && self.dialog.is_none() {
             self.dialog = Some(dialog);
@@ -194,7 +248,13 @@ impl BlitzbildApp {
     }
 
     pub(crate) fn command_title(&self, cmd: Command) -> String {
-        cmd.title()
+        match cmd {
+            Command::Provider(i) => match self.settings.providers.get(i as usize) {
+                Some(p) => format!("Mit {} bewerten", p.name),
+                None => cmd.title(),
+            },
+            _ => cmd.title(),
+        }
     }
 
     fn book_ui(
@@ -284,39 +344,265 @@ impl BlitzbildApp {
         keep && !r.should_close()
     }
 
-    fn settings_ui(&mut self, ctx: &egui::Context) -> bool {
+    fn settings_ui(&mut self, ctx: &egui::Context, st: &mut SettingsState) -> bool {
         let mut keep = true;
+        if let Some(rx) = &st.busy {
+            if let Ok(result) = rx.try_recv() {
+                st.busy = None;
+                match result {
+                    Ok(Outcome::Models(m)) => {
+                        st.message = if m.is_empty() {
+                            "Kein Modell gefunden.".into()
+                        } else {
+                            format!("{} Modelle gefunden. Wähle ein Bildmodell.", m.len())
+                        };
+                        st.models = m;
+                    }
+                    Ok(Outcome::Tested(msg)) => st.message = format!("✔ {msg}"),
+                    Err(e) => st.message = format!("⚠ {e}"),
+                }
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
         let r = Modal::new(Id::new("settings")).show(ctx, |ui| {
-            ui.set_width(520.0);
+            ui.set_width(600.0);
             ui.heading("Einstellungen");
-            ui.add_space(6.0);
-            ui.label(RichText::new("Speicherorte").strong());
+            ui.add_space(4.0);
+            ui.label(RichText::new("KI-Anbieter").strong());
+            ui.horizontal_wrapped(|ui| {
+                for (i, p) in self.settings.providers.clone().iter().enumerate() {
+                    if ui.selectable_label(st.selected == i, &p.name).clicked() && st.selected != i {
+                        *st = SettingsState::new(&self.settings.providers, i);
+                    }
+                }
+                if ui.button("+ Neu").on_hover_text("Weiteren OpenAI-kompatiblen Endpunkt anlegen").clicked() {
+                    let mut p = Profile::defaults()[0].clone();
+                    p.id = format!("eigen-{}", &blitzbild_core::Library::new_book_id()[..8]);
+                    p.name = "Eigener Endpunkt".into();
+                    p.base_url = "http://127.0.0.1:8080/v1".into();
+                    p.model.clear();
+                    self.settings.providers.push(p);
+                    self.settings.save(&self.data_dir);
+                    *st = SettingsState::new(&self.settings.providers, self.settings.providers.len() - 1);
+                }
+            });
+            ui.separator();
+            let d = &mut st.draft;
+            egui::Grid::new("provider").num_columns(2).spacing([10.0, 6.0]).show(ui, |ui| {
+                ui.label("Name");
+                ui.text_edit_singleline(&mut d.name);
+                ui.end_row();
+                ui.label("Typ");
+                egui::ComboBox::from_id_salt("kind").selected_text(d.kind.label()).show_ui(ui, |ui| {
+                    ui.selectable_value(&mut d.kind, Kind::OpenAiCompatible, Kind::OpenAiCompatible.label());
+                    ui.selectable_value(&mut d.kind, Kind::Anthropic, Kind::Anthropic.label());
+                });
+                ui.end_row();
+                ui.label("Basis-URL");
+                ui.add(egui::TextEdit::singleline(&mut d.base_url).desired_width(420.0));
+                ui.end_row();
+                ui.label("Modell");
+                ui.horizontal(|ui| {
+                    ui.add(egui::TextEdit::singleline(&mut d.model).desired_width(300.0).hint_text("Modell-ID"));
+                    if !st.models.is_empty() {
+                        egui::ComboBox::from_id_salt("models").selected_text("Liste").width(90.0).show_ui(ui, |ui| {
+                            for m in &st.models {
+                                if ui.selectable_label(d.model == *m, m).clicked() {
+                                    d.model = m.clone();
+                                }
+                            }
+                        });
+                    }
+                });
+                ui.end_row();
+                ui.label("API-Schlüssel");
+                ui.horizontal(|ui| {
+                    let hint = match st.key_stored {
+                        Some(true) => "hinterlegt · neuen eingeben zum Ersetzen",
+                        Some(false) => if d.key_required { "erforderlich" } else { "optional" },
+                        None => "Anmeldeinformationsspeicher nicht verfügbar",
+                    };
+                    ui.add(egui::TextEdit::singleline(&mut st.key_input).password(true).desired_width(300.0).hint_text(hint));
+                    if st.key_stored == Some(true) && ui.small_button("Entfernen").clicked() {
+                        match blitzbild_platform::secrets::delete(&d.id) {
+                            Ok(()) => {
+                                st.key_stored = Some(false);
+                                st.message = "Schlüssel entfernt.".into();
+                            }
+                            Err(e) => st.message = format!("⚠ {e}"),
+                        }
+                    }
+                });
+                ui.end_row();
+                ui.label("");
+                ui.checkbox(&mut d.key_required, "Schlüssel erforderlich");
+                ui.end_row();
+            });
             ui.label(
-                RichText::new(format!("Daten: {}", self.data_dir.display()))
-                    .small()
-                    .color(theme::MUTED),
+                RichText::new(if d.is_local() {
+                    "Lokaler Endpunkt: Vorschaubilder bleiben auf diesem Rechner."
+                } else {
+                    "Externer Endpunkt: verkleinerte Vorschauen werden an den Anbieter gesendet. Schlüssel liegen in der Windows-Anmeldeinformationsverwaltung."
+                })
+                .small()
+                .color(theme::MUTED),
             );
-            ui.label(
-                RichText::new(format!("Cache: {}", self.cache_dir.display()))
-                    .small()
-                    .color(theme::MUTED),
-            );
+            ui.add_space(4.0);
             ui.horizontal(|ui| {
+                let idle = st.busy.is_none();
+                // Schlüssel für Tests: neu eingegebener oder gespeicherter
+                let key = if st.key_input.trim().is_empty() {
+                    blitzbild_platform::secrets::get(&st.draft.id).ok().flatten()
+                } else {
+                    Some(st.key_input.trim().to_string())
+                };
+                if ui.add_enabled(idle, egui::Button::new("Modelle abrufen")).clicked() {
+                    let (tx, rx) = crossbeam_channel::bounded(1);
+                    let p = st.draft.clone();
+                    let k = key.clone();
+                    let c = ctx.clone();
+                    std::thread::spawn(move || {
+                        let r = blitzbild_ai::Client::new().list_models(&p, k.as_deref()).map(Outcome::Models).map_err(|e| e.to_string());
+                        let _ = tx.send(r);
+                        c.request_repaint();
+                    });
+                    st.busy = Some(rx);
+                    st.message = "Frage Modelle ab …".into();
+                }
+                if ui.add_enabled(idle, egui::Button::new("Verbindung testen")).clicked() {
+                    let (tx, rx) = crossbeam_channel::bounded(1);
+                    let p = st.draft.clone();
+                    let k = key.clone();
+                    let c = ctx.clone();
+                    std::thread::spawn(move || {
+                        let r = blitzbild_ai::Client::new().test(&p, k.as_deref()).map(Outcome::Tested).map_err(|e| e.to_string());
+                        let _ = tx.send(r);
+                        c.request_repaint();
+                    });
+                    st.busy = Some(rx);
+                    st.message = "Teste Verbindung …".into();
+                }
+                if !idle {
+                    ui.spinner();
+                }
+            });
+            if !st.message.is_empty() {
+                ui.add(egui::Label::new(RichText::new(&st.message).small()).wrap());
+            }
+            ui.separator();
+            ui.horizontal(|ui| {
+                let custom = !Profile::defaults().iter().any(|p| p.id == st.draft.id);
+                if custom && ui.button("Anbieter löschen").clicked() {
+                    let _ = blitzbild_platform::secrets::delete(&st.draft.id);
+                    self.settings.providers.retain(|p| p.id != st.draft.id);
+                    self.settings.save(&self.data_dir);
+                    *st = SettingsState::new(&self.settings.providers, 0);
+                }
+                if ui.button("Vorgaben wiederherstellen").on_hover_text("Basis-URL und Modell dieses Anbieters zurücksetzen").clicked()
+                    && let Some(def) = Profile::defaults().into_iter().find(|p| p.id == st.draft.id) {
+                        st.draft = def;
+                    }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.button("Schließen").clicked() {
+                        keep = false;
+                    }
+                    if ui.button("Speichern").clicked() {
+                        let key = st.key_input.trim().to_string();
+                        if !key.is_empty() {
+                            match blitzbild_platform::secrets::set(&st.draft.id, &key) {
+                                Ok(()) => {
+                                    st.key_stored = Some(true);
+                                    st.key_input.clear();
+                                }
+                                Err(e) => st.message = format!("⚠ {e}"),
+                            }
+                        }
+                        st.draft.base_url = st.draft.base_url.trim().trim_end_matches('/').to_string();
+                        st.draft.model = st.draft.model.trim().to_string();
+                        if let Some(p) = self.settings.providers.get_mut(st.selected) {
+                            *p = st.draft.clone();
+                        }
+                        self.settings.save(&self.data_dir);
+                        if !st.message.starts_with('⚠') {
+                            st.message = "Gespeichert.".into();
+                        }
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            ui.collapsing("Speicherorte und Cache", |ui| {
+                ui.label(RichText::new(format!("Daten: {}", self.data_dir.display())).small().color(theme::MUTED));
+                ui.label(RichText::new(format!("Cache: {}", self.cache_dir.display())).small().color(theme::MUTED));
                 if ui.button("Vorschau-Cache leeren").clicked() {
                     let cache = blitzbild_imaging::ThumbCache::new(&self.cache_dir);
                     if let Err(e) = cache.clear() {
-                        self.errors
-                            .push(format!("Cache konnte nicht geleert werden: {e}"));
+                        self.errors.push(format!("Cache konnte nicht geleert werden: {e}"));
                     }
                 }
             });
-            ui.add_space(8.0);
+        });
+        keep && !r.should_close()
+    }
+
+    fn begin_ui(&mut self, ctx: &egui::Context, index: usize, scope: &mut Scope) -> bool {
+        let Some(profile) = self.settings.providers.get(index).cloned() else {
+            return false;
+        };
+        let mut keep = true;
+        let count = self.scoped(*scope).len();
+        let r = Modal::new(Id::new("begin")).show(ctx, |ui| {
+            ui.set_width(430.0);
+            ui.heading(format!("Mit {} bewerten", profile.name));
+            ui.label(RichText::new(if profile.model.is_empty() { "kein Modell eingetragen" } else { &profile.model }).monospace().color(theme::MUTED));
+            ui.add_space(6.0);
+            ui.horizontal(|ui| {
+                ui.selectable_value(scope, Scope::Single, "Einzelbild");
+                ui.selectable_value(scope, Scope::Selection, "Auswahl");
+                ui.selectable_value(scope, Scope::Folder, "Ordner");
+            });
+            ui.add_space(4.0);
+            if profile.is_local() {
+                ui.label(format!("Freigegebene Vorschauen werden auf diesem Rechner mit {} bewertet.", profile.name));
+            } else {
+                ui.label(format!(
+                    "Freigegebene Vorschauen (1400 px) werden an {} gesendet. Es gelten die Kosten deines API-Kontos.",
+                    profile.name
+                ));
+                let tokens = count as u32 * blitzbild_ai::prompts::TOKENS_PER_IMAGE;
+                ui.label(
+                    RichText::new(format!("Grobe Schätzung: ca. {} Tsd. Eingabe-Token plus Antworten. Bereits bewertete Bilder kommen aus dem Cache.", tokens.div_ceil(1000)))
+                        .small()
+                        .color(theme::MUTED),
+                );
+            }
+            let private = self.library.private_names().len();
+            if private > 0 {
+                ui.label(RichText::new(format!("{private} Bilder sind für KI gesperrt und werden ausgelassen.")).small().color(theme::MUTED));
+            }
+            ui.add_space(4.0);
+            ui.label(RichText::new(format!("Freigegebene Bilder: {count}")).strong());
+            ui.add_space(6.0);
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Schließen").clicked() {
+                if ui.add_enabled(count > 0, egui::Button::new("Bewertung starten")).clicked() {
+                    let c = ui.ctx().clone();
+                    self.start_review(&c, index, *scope);
+                    keep = false;
+                }
+                if ui.button("Abbrechen").clicked() {
+                    keep = false;
+                }
+                if ui.button("Einstellungen …").clicked() {
+                    self.dialog = Some(Dialog::Settings(Box::new(SettingsState::new(&self.settings.providers, index))));
                     keep = false;
                 }
             });
         });
+        let enter = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, Key::Enter));
+        if enter && keep && count > 0 {
+            self.start_review(ctx, index, *scope);
+            keep = false;
+        }
         keep && !r.should_close()
     }
 }

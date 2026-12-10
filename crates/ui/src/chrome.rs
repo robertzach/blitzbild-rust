@@ -29,6 +29,7 @@ impl BlitzbildApp {
         });
         egui::Panel::bottom("footer").show(ui, |ui| {
             ui.add_space(3.0);
+            self.progress(ui);
             self.footer(ui, &ctx);
             ui.add_space(3.0);
         });
@@ -103,8 +104,8 @@ impl BlitzbildApp {
         } else {
             match self.order {
                 Order::Name => "Ranking aus · Dateiname".into(),
-                Order::Local => "Ranking · lokal ↓".into(),
-                Order::Ai => "Ranking · KI ↓".into(),
+                Order::Local => "Ranking · lokal, beste zuerst".into(),
+                Order::Ai => "Ranking · KI, beste zuerst".into(),
             }
         };
         egui::ComboBox::from_id_salt("order")
@@ -130,7 +131,7 @@ impl BlitzbildApp {
                     && ui
                         .selectable_label(
                             !self.manual_sequence() && self.order == Order::Local,
-                            "Ranking · lokal ↓",
+                            "Ranking · lokal, beste zuerst",
                         )
                         .clicked()
                 {
@@ -140,7 +141,7 @@ impl BlitzbildApp {
                     && ui
                         .selectable_label(
                             !self.manual_sequence() && self.order == Order::Ai,
-                            "Ranking · KI ↓",
+                            "Ranking · KI, beste zuerst",
                         )
                         .clicked()
                 {
@@ -217,13 +218,70 @@ impl BlitzbildApp {
 
     fn analysis_tools(&mut self, ui: &mut Ui, ctx: &egui::Context) {
         ui.label(RichText::new("Bewerten mit").small().color(theme::MUTED));
-        let manual = self.library.mode().unwrap_or("manual") == "manual";
+        let mode = self.library.mode().unwrap_or("manual").to_string();
+        let has_folder = self.library.folder().is_some();
         self.tool(
             ui,
             ctx,
             "Ohne KI",
             Command::Manual,
-            manual && self.library.folder().is_some(),
+            has_folder && mode == "manual",
+        );
+        let providers: Vec<(String, String, bool)> = self
+            .settings
+            .providers
+            .iter()
+            .map(|p| (p.id.clone(), p.name.clone(), p.is_local()))
+            .collect();
+        let mut cloud_started = false;
+        for (i, (id, name, local)) in providers.into_iter().enumerate().take(8) {
+            if !local && !cloud_started {
+                ui.separator();
+                cloud_started = true;
+            }
+            let on = has_folder && self.online && mode == id;
+            self.tool(ui, ctx, &name, Command::Provider(i as u8), on);
+        }
+    }
+
+    fn progress(&mut self, ui: &mut Ui) {
+        if !self.reviews.running {
+            return;
+        }
+        let name = self
+            .reviews
+            .profile
+            .as_ref()
+            .map(|p| p.name.clone())
+            .unwrap_or_default();
+        let (done, total) = (self.reviews.processed, self.reviews.total.max(1));
+        ui.horizontal(|ui| {
+            ui.label(RichText::new(name).strong().small());
+            ui.label(RichText::new("bewertet …").small());
+            ui.add(
+                egui::Label::new(
+                    RichText::new(&self.reviews.current)
+                        .small()
+                        .color(theme::MUTED),
+                )
+                .truncate(),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("Stopp").clicked() {
+                    self.reviews.stop();
+                    self.status = "Bewertung angehalten".into();
+                }
+                ui.label(
+                    RichText::new(format!("{done} von {total}"))
+                        .small()
+                        .monospace(),
+                );
+            });
+        });
+        ui.add(
+            egui::ProgressBar::new(done as f32 / total as f32)
+                .desired_height(4.0)
+                .fill(theme::CURSOR_YELLOW),
         );
     }
 

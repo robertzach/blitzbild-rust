@@ -1,9 +1,11 @@
 //! Zustand und Logik des Hauptfensters.
 
-use crate::dialogs::Dialog;
+use crate::dialogs::{Dialog, Scope};
+use crate::reviews::Reviews;
 use crate::settings::Settings;
 use crate::textures::{DETAIL_PX, GRID_PX, Textures};
 use crate::widgets::Guide;
+use blitzbild_ai::cache::ReviewCache;
 use blitzbild_core::{Command, Library, state::Store};
 use blitzbild_imaging::ThumbCache;
 use crossbeam_channel::Receiver;
@@ -57,6 +59,10 @@ pub struct BlitzbildApp {
     pub(crate) exporting: Option<Receiver<(String, PathBuf, std::io::Result<PathBuf>)>>,
     pub(crate) errors: Vec<String>,
     pub(crate) icon: Option<egui::TextureHandle>,
+    pub(crate) reviews: Reviews,
+    pub(crate) review_cache: ReviewCache,
+    /// KI-Anbieter-Modus aktiv
+    pub(crate) online: bool,
     pub(crate) title: String,
 }
 
@@ -70,7 +76,7 @@ impl BlitzbildApp {
         let mut app = Self {
             library: Library::new(Store::new(&data_dir)),
             data_dir,
-            cache_dir,
+            cache_dir: cache_dir.clone(),
             settings,
             textures,
             order: Order::Name,
@@ -100,6 +106,9 @@ impl BlitzbildApp {
             exporting: None,
             errors: Vec::new(),
             icon: None,
+            reviews: Reviews::default(),
+            review_cache: ReviewCache::new(&cache_dir),
+            online: false,
             title: String::new(),
         };
         let start = start_folder
@@ -128,6 +137,8 @@ impl BlitzbildApp {
         self.settings.last_folder = Some(folder.clone());
         self.settings.save(&self.data_dir);
         self.reset_view();
+        self.reviews.clear();
+        self.online = false;
         self.library.close();
         self.busy = true;
         self.status = "Lese Bildordner …".into();
@@ -200,11 +211,128 @@ impl BlitzbildApp {
         if let Some(e) = self.library.last_error.take() {
             self.errors.push(e);
         }
+        let was_running = self.reviews.running;
+        if self.reviews.pump() {
+            self.ai_scores = self.reviews.scores();
+            if self.order == Order::Ai {
+                self.sort_files();
+            }
+        }
+        if let Some(m) = self.reviews.message.take() {
+            self.errors.push(m);
+        }
+        if was_running && !self.reviews.running {
+            let name = self
+                .reviews
+                .profile
+                .as_ref()
+                .map(|p| p.name.clone())
+                .unwrap_or_default();
+            self.status = format!("{name} · {} Bilder bewertet", self.ai_scores.len());
+        }
     }
 
-    /// Nach Ordner- oder Buchwechsel: Sortierung nach gespeichertem Modus.
+    /// Nach Ordner- oder Buchwechsel: gespeicherten Bewertungsmodus wiederherstellen.
     pub(crate) fn after_mode_change(&mut self) {
         self.order = Order::Name;
+        self.online = false;
+        self.reviews.clear();
+        self.ai_scores.clear();
+        let mode = self.library.mode().unwrap_or("manual").to_string();
+        if let Some(profile) = self
+            .settings
+            .providers
+            .iter()
+            .find(|p| p.id == mode)
+            .cloned()
+        {
+            let items = self.allowed_items(&self.library.visible());
+            self.reviews
+                .load_cached(&self.review_cache, &profile, &items);
+            self.ai_scores = self.reviews.scores();
+            self.online = true;
+            if !self.ai_scores.is_empty() {
+                self.order = Order::Ai;
+                self.book_order = false;
+            }
+            self.status = format!(
+                "{} · {} Bilder bewertet",
+                profile.name,
+                self.ai_scores.len()
+            );
+        }
+    }
+
+    /// Namen mit Pfad, nur für die KI freigegebene Bilder.
+    pub(crate) fn allowed_items(&self, names: &[String]) -> Vec<(String, PathBuf)> {
+        self.library
+            .allowed(names)
+            .into_iter()
+            .filter_map(|n| self.path(&n).map(|p| (n, p)))
+            .collect()
+    }
+
+    pub(crate) fn scoped(&self, scope: Scope) -> Vec<String> {
+        let names = match scope {
+            Scope::Folder => self.library.visible(),
+            Scope::Single => self.target().into_iter().collect(),
+            Scope::Selection => self.library.picks(),
+        };
+        self.library.allowed(&names)
+    }
+
+    pub(crate) fn begin_review(&mut self, index: usize) {
+        if index >= self.settings.providers.len() {
+            return;
+        }
+        let scope = if self.detail.is_some() {
+            Scope::Single
+        } else if self.library.picks().is_empty() {
+            Scope::Folder
+        } else {
+            Scope::Selection
+        };
+        self.dialog = Some(Dialog::BeginReview { index, scope });
+    }
+
+    pub(crate) fn start_review(&mut self, ctx: &egui::Context, index: usize, scope: Scope) {
+        let Some(profile) = self.settings.providers.get(index).cloned() else {
+            return;
+        };
+        let key = match blitzbild_platform::secrets::get(&profile.id) {
+            Ok(k) => k,
+            // Ohne Schlüsselpflicht (lokale Server) ist ein fehlender Speicher kein Hindernis.
+            Err(_) if !profile.key_required => None,
+            Err(e) => {
+                self.errors.push(e);
+                return;
+            }
+        };
+        let names = self.scoped(scope);
+        let items = self.allowed_items(&names);
+        self.library.set_mode(&profile.id);
+        self.online = true;
+        self.book_order = false;
+        self.order = Order::Ai;
+        self.reviews.start(
+            self.review_cache.clone(),
+            profile.clone(),
+            key,
+            items,
+            ctx.clone(),
+        );
+        self.ai_scores = self.reviews.scores();
+        self.status = format!("{} bewertet …", profile.name);
+        self.sort_files();
+    }
+
+    pub(crate) fn set_manual(&mut self) {
+        self.reviews.clear();
+        self.online = false;
+        self.ai_scores.clear();
+        self.library.set_mode("manual");
+        self.select_order(Order::Name);
+        self.status = "Manuelle Sichtung".into();
     }
 
     // ------------------------------------------------------------------ Reihenfolge
@@ -373,6 +501,9 @@ impl BlitzbildApp {
         let Some(i) = all.iter().position(|n| n == name) else {
             return;
         };
+        if self.reviews.running {
+            self.reviews.stop();
+        }
         self.library.reject(name);
         self.variants.retain(|v| v != name);
         self.sort_files();
@@ -415,7 +546,12 @@ impl BlitzbildApp {
     }
 
     pub(crate) fn toggle_private(&mut self, name: &str) {
+        self.reviews.stop();
         self.library.toggle_private(name);
+        if self.library.is_private(name) {
+            self.reviews.values.remove(name);
+            self.ai_scores.remove(name);
+        }
         let lib = &self.library;
         self.variants.retain(|v| !lib.is_private(v));
     }
@@ -479,7 +615,6 @@ impl BlitzbildApp {
         self.detail = None;
         self.pin_cursor(ctx, None);
         self.selection = false;
-        self.ai_scores.clear();
         self.after_mode_change();
         self.sort_files();
     }
@@ -494,7 +629,7 @@ impl BlitzbildApp {
             Command::MarkVariant => target
                 .map(|t| !self.library.is_private(&t))
                 .unwrap_or(false),
-            Command::CompareVariants => false,
+            Command::CompareVariants => self.library.allowed(&self.variants).len() >= 2,
             Command::Pick
             | Command::PickNext
             | Command::Best
@@ -515,8 +650,13 @@ impl BlitzbildApp {
             Command::Export => !self.library.picks().is_empty() && self.exporting.is_none(),
             Command::OpenExport => self.library.export_folder().is_some(),
             Command::Manual => has_folder,
-            Command::Local | Command::Provider(_) | Command::FineReview => false,
-            Command::Rank => has_folder && self.order != Order::Name,
+            Command::Provider(i) => {
+                has_folder && (i as usize) < self.settings.providers.len() && !self.reviews.running
+            }
+            Command::Local | Command::FineReview => false,
+            Command::Rank => {
+                has_folder && (!self.ai_scores.is_empty() || !self.local_scores.is_empty())
+            }
             Command::Name | Command::Selection | Command::AllPhotos | Command::PickedPhotos => {
                 has_folder
             }
@@ -531,7 +671,14 @@ impl BlitzbildApp {
         let target = self.target();
         match cmd {
             Command::Book => self.dialog = Some(Dialog::book_editor(&self.library)),
-            Command::CompareVariants => {}
+            Command::CompareVariants => {
+                let goal = self
+                    .library
+                    .book()
+                    .map(|b| b.goal.clone())
+                    .unwrap_or_default();
+                self.dialog = Some(Dialog::variants(goal, &self.settings.providers));
+            }
             Command::MarkVariant => {
                 if let Some(u) = target {
                     self.toggle_variant(&u);
@@ -550,15 +697,18 @@ impl BlitzbildApp {
                 }
             }
             Command::Folder => self.choose_folder(),
-            Command::Manual => {
-                self.library.set_mode("manual");
-                self.select_order(Order::Name);
-                self.status = "Manuelle Sichtung".into();
-            }
-            Command::Local | Command::Provider(_) | Command::FineReview => {}
+            Command::Manual => self.set_manual(),
+            Command::Provider(i) => self.begin_review(i as usize),
+            Command::Local | Command::FineReview => {}
             Command::Name => self.select_order(Order::Name),
             Command::Rank => {
-                let o = self.order;
+                let o = if self.online && !self.ai_scores.is_empty() {
+                    Order::Ai
+                } else if !self.local_scores.is_empty() {
+                    Order::Local
+                } else {
+                    self.order
+                };
                 self.select_order(o);
             }
             Command::Golden => self.guide = self.guide.toggle_gold(),
@@ -618,7 +768,11 @@ impl BlitzbildApp {
             }
             Command::Enlarge => self.adjust(1.0),
             Command::Reduce => self.adjust(-1.0),
-            Command::Settings => self.dialog = Some(Dialog::Settings),
+            Command::Settings => {
+                self.dialog = Some(Dialog::Settings(Box::new(
+                    crate::dialogs::SettingsState::new(&self.settings.providers, 0),
+                )))
+            }
             Command::Palette => self.open_palette(ctx),
         }
     }
@@ -634,7 +788,16 @@ impl BlitzbildApp {
 
     /// Alle Befehle für die Palette.
     pub(crate) fn all_commands(&self) -> Vec<Command> {
-        Command::FIXED.to_vec()
+        let mut v = Command::FIXED.to_vec();
+        let at = v
+            .iter()
+            .position(|c| *c == Command::Local)
+            .map(|i| i + 1)
+            .unwrap_or(v.len());
+        for i in (0..self.settings.providers.len().min(8)).rev() {
+            v.insert(at, Command::Provider(i as u8));
+        }
+        v
     }
 
     // ------------------------------------------------------------------ Tastatur
