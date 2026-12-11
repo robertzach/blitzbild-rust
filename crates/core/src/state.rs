@@ -33,6 +33,10 @@ pub struct SelectionState {
     pub export: Option<PathBuf>,
     /// Bewertungsmodus: "manual", "local" oder die ID eines KI-Anbieters.
     pub mode: Option<String>,
+    /// Vom Schwellwert-Regler automatisch gesetzte Picks.
+    pub auto: Vec<String>,
+    /// Von Hand abgewählte Bilder: der Schwellwert-Regler markiert sie nicht wieder.
+    pub manual_off: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

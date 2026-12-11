@@ -1,6 +1,6 @@
 //! Zustand und Logik des Hauptfensters.
 
-use crate::dialogs::{Dialog, Scope};
+use crate::dialogs::{Cleanup, Dialog, Scope};
 use crate::local::{Downloads, Local};
 use crate::reviews::Reviews;
 use crate::settings::Settings;
@@ -22,6 +22,8 @@ pub enum Order {
     /// Feinbewertung: lokaler Score kombiniert mit KI für die besten Kandidaten
     Fine,
     Name,
+    /// Aufnahmezeit (EXIF), ersatzweise Dateizeit
+    Time,
 }
 
 pub struct BlitzbildApp {
@@ -75,6 +77,14 @@ pub struct BlitzbildApp {
     pub(crate) series: HashMap<String, blitzbild_analysis::series::Membership>,
     /// letzte Meldung zum Modell-Download
     pub(crate) model_message: Option<String>,
+    /// Aufnahmezeiten (Sekunden), für die Reihenfolge „Zeit“
+    pub(crate) times: HashMap<String, i64>,
+    /// Zeilen des Kontaktbogens als Index-Bereiche in `items()`
+    pub(crate) rows: Vec<std::ops::Range<usize>>,
+    /// Bild auf/ab: Richtung der nächsten Fenster-Scrollung
+    pub(crate) page: Option<i8>,
+    /// Schwellwert-Markierung neu anwenden
+    pub(crate) auto_dirty: bool,
 }
 
 impl BlitzbildApp {
@@ -128,6 +138,10 @@ impl BlitzbildApp {
             analysis_cache: blitzbild_analysis::Cache::new(&cache_dir),
             series: HashMap::new(),
             model_message: None,
+            times: HashMap::new(),
+            rows: Vec::new(),
+            page: None,
+            auto_dirty: false,
         };
         if app.settings.auto_models {
             let missing = app.model_store.missing();
@@ -185,6 +199,8 @@ impl BlitzbildApp {
         self.hovered = None;
         self.selection = false;
         self.rotations.clear();
+        self.times.clear();
+        self.rows.clear();
         self.local_scores.clear();
         self.ai_scores.clear();
         self.order = Order::Name;
@@ -255,6 +271,7 @@ impl BlitzbildApp {
         let was_running = self.reviews.running;
         if self.reviews.pump() {
             self.ai_scores = self.reviews.scores();
+            self.auto_dirty = true;
             if matches!(self.order, Order::Ai | Order::Fine) {
                 self.sort_files();
             }
@@ -320,7 +337,9 @@ impl BlitzbildApp {
             }
         }
         self.local_scores = scores;
-        if resort && matches!(self.order, Order::Local | Order::Fine) {
+        self.auto_dirty = true;
+        if resort && (self.settings.series_rows || matches!(self.order, Order::Local | Order::Fine))
+        {
             self.sort_files();
         }
     }
@@ -341,13 +360,25 @@ impl BlitzbildApp {
             .collect()
     }
 
-    /// Beinahe-Duplikate in einen Ordner verschieben (`None` = Papierkorb).
-    pub(crate) fn remove_duplicates(&mut self, target: Option<PathBuf>) {
+    pub(crate) fn cleanup_names(&self, kind: Cleanup) -> Vec<String> {
+        match kind {
+            Cleanup::Duplicates => self.duplicates(),
+            Cleanup::Unpicked => self.unpicked_until_last(),
+        }
+    }
+
+    /// Beinahe-Duplikate bzw. nicht markierte Bilder in einen Ordner verschieben
+    /// (`None` = Papierkorb).
+    pub(crate) fn remove_files(&mut self, kind: Cleanup, target: Option<PathBuf>) {
         let Some(folder) = self.library.folder().map(Path::to_path_buf) else {
             return;
         };
+        let what = match kind {
+            Cleanup::Duplicates => "Beinahe-Duplikate",
+            Cleanup::Unpicked => "nicht markierte Bilder",
+        };
         let paths: Vec<PathBuf> = self
-            .duplicates()
+            .cleanup_names(kind)
             .iter()
             .filter_map(|n| self.path(n))
             .collect();
@@ -357,10 +388,10 @@ impl BlitzbildApp {
         let n = paths.len();
         let result = match &target {
             Some(dest) => blitzbild_core::files::move_files(&paths, dest)
-                .map(|_| format!("{n} Beinahe-Duplikate nach „{}“ verschoben", dest.display()))
+                .map(|_| format!("{n} {what} nach „{}“ verschoben", dest.display()))
                 .map_err(|e| format!("Verschieben fehlgeschlagen: {e}")),
             None => blitzbild_platform::move_to_trash(&paths)
-                .map(|_| format!("{n} Beinahe-Duplikate in den Papierkorb gelegt")),
+                .map(|_| format!("{n} {what} in den Papierkorb gelegt")),
         };
         match result {
             Ok(msg) => {
@@ -388,6 +419,7 @@ impl BlitzbildApp {
             self.reviews
                 .load_cached(&self.review_cache, &profile, &items);
             self.ai_scores = self.reviews.scores();
+            self.auto_dirty = true;
             self.online = true;
             self.order = Order::Fine;
             self.book_order = false;
@@ -409,6 +441,7 @@ impl BlitzbildApp {
             self.reviews
                 .load_cached(&self.review_cache, &profile, &items);
             self.ai_scores = self.reviews.scores();
+            self.auto_dirty = true;
             self.online = true;
             if !self.ai_scores.is_empty() {
                 self.order = Order::Ai;
@@ -481,6 +514,7 @@ impl BlitzbildApp {
             ctx.clone(),
         );
         self.ai_scores = self.reviews.scores();
+        self.auto_dirty = true;
         self.status = format!("{} bewertet …", profile.name);
         self.sort_files();
     }
@@ -532,6 +566,7 @@ impl BlitzbildApp {
             ctx.clone(),
         );
         self.ai_scores = self.reviews.scores();
+        self.auto_dirty = true;
         self.status = format!("Feinbewertung mit {} …", profile.name);
         self.sort_files();
     }
@@ -548,9 +583,46 @@ impl BlitzbildApp {
     // ------------------------------------------------------------------ Reihenfolge
 
     pub(crate) fn sort_files(&mut self) {
+        self.auto_dirty = true;
+        self.sort_plain();
+        if self.settings.series_rows {
+            self.group_series();
+        }
+    }
+
+    /// Serien zusammenhalten: alle Bilder einer Serie stehen dort, wo ihr erstes Bild steht.
+    fn group_series(&mut self) {
+        let mut members: HashMap<usize, Vec<String>> = HashMap::new();
+        for n in &self.ordered {
+            if let Some(m) = self.series.get(n) {
+                members.entry(m.series).or_default().push(n.clone());
+            }
+        }
+        let mut out = Vec::with_capacity(self.ordered.len());
+        for n in &self.ordered {
+            match self.series.get(n) {
+                Some(m) => {
+                    if let Some(group) = members.remove(&m.series) {
+                        out.extend(group);
+                    }
+                }
+                None => out.push(n.clone()),
+            }
+        }
+        self.ordered = out;
+    }
+
+    fn sort_plain(&mut self) {
         let files = self.library.visible();
         if self.order == Order::Name {
             self.ordered = files;
+            return;
+        }
+        if self.order == Order::Time {
+            self.ensure_times(&files);
+            let mut indexed: Vec<(usize, String)> = files.into_iter().enumerate().collect();
+            indexed.sort_by_key(|(i, n)| (self.times.get(n).copied().unwrap_or(i64::MAX), *i));
+            self.ordered = indexed.into_iter().map(|(_, n)| n).collect();
             return;
         }
         let mut indexed: Vec<(usize, String)> = files.into_iter().enumerate().collect();
@@ -571,8 +643,72 @@ impl BlitzbildApp {
                 self.ai_scores.get(name).copied(),
                 self.settings.fine_share,
             ),
-            Order::Name => None,
+            Order::Name | Order::Time => None,
         }
+    }
+
+    /// Gesamtbewertung eines Bilds: lokal und KI gemischt (Anteil wie bei der
+    /// Feinbewertung), sonst das, was vorhanden ist. Unabhängig von der Reihenfolge.
+    pub(crate) fn rating(&self, name: &str) -> Option<i32> {
+        blitzbild_core::ranking::combine(
+            self.local_scores.get(name).copied(),
+            self.ai_scores.get(name).copied(),
+            self.settings.fine_share,
+        )
+    }
+
+    /// Schwellwert-Regler: automatische X setzen oder entfernen.
+    pub(crate) fn apply_auto(&mut self) {
+        self.auto_dirty = false;
+        if self.library.folder().is_none() {
+            return;
+        }
+        let ratings: HashMap<String, i32> = self
+            .library
+            .visible()
+            .into_iter()
+            .filter_map(|n| self.rating(&n).map(|r| (n, r)))
+            .collect();
+        let threshold = self
+            .settings
+            .auto_pick
+            .then_some(self.settings.auto_threshold);
+        // Ohne Bewertungen (z. B. während des Ladens) nichts entfernen.
+        if threshold.is_some() && ratings.is_empty() {
+            return;
+        }
+        self.library.apply_threshold(&ratings, threshold);
+    }
+
+    fn ensure_times(&mut self, files: &[String]) {
+        use rayon::prelude::*;
+        let missing: Vec<(String, PathBuf)> = files
+            .iter()
+            .filter(|n| !self.times.contains_key(*n))
+            .filter_map(|n| self.path(n).map(|p| (n.clone(), p)))
+            .collect();
+        let found: Vec<(String, i64)> = missing
+            .par_iter()
+            .filter_map(|(n, p)| blitzbild_imaging::taken::taken(p).map(|t| (n.clone(), t)))
+            .collect();
+        self.times.extend(found);
+    }
+
+    /// Nicht markierte Bilder von oben bis zum letzten X (in der angezeigten Reihenfolge).
+    pub(crate) fn unpicked_until_last(&self) -> Vec<String> {
+        if self.selection {
+            return Vec::new();
+        }
+        let items = self.items();
+        let Some(last) = items.iter().rposition(|n| self.library.is_picked(n)) else {
+            return Vec::new();
+        };
+        let best = self.library.best();
+        items[..last]
+            .iter()
+            .filter(|n| !self.library.is_picked(n) && best != Some(n.as_str()))
+            .cloned()
+            .collect()
     }
 
     pub(crate) fn manual_sequence(&self) -> bool {
@@ -645,19 +781,20 @@ impl BlitzbildApp {
         let Some(i) = all.iter().position(|n| n == name) else {
             return;
         };
-        let cols = self.columns.max(1);
+        let rows = self.row_ranges(all.len());
+        let r = rows.iter().position(|r| r.contains(&i)).unwrap_or(0);
         let next = match cmd {
-            Command::Down => {
-                if (i / cols + 1) * cols >= all.len() {
+            Command::Down | Command::Up => {
+                let target = if cmd == Command::Down {
+                    r + 1
+                } else if r == 0 {
                     return;
-                }
-                (i + cols).min(all.len() - 1)
-            }
-            Command::Up => {
-                if i < cols {
-                    return;
-                }
-                i - cols
+                } else {
+                    r - 1
+                };
+                let Some(t) = rows.get(target) else { return };
+                let col = i - rows[r].start;
+                (t.start + col).min(t.end - 1)
             }
             Command::Left => {
                 if i == 0 {
@@ -675,6 +812,17 @@ impl BlitzbildApp {
         } else {
             self.pin_cursor(ctx, Some(n));
         }
+    }
+
+    /// Zeilen des Kontaktbogens; vor dem ersten Zeichnen gleichmäßig nach Spaltenzahl.
+    pub(crate) fn row_ranges(&self, len: usize) -> Vec<std::ops::Range<usize>> {
+        if self.rows.last().map(|r| r.end) == Some(len) {
+            return self.rows.clone();
+        }
+        let cols = self.columns.max(1);
+        (0..len.div_ceil(cols))
+            .map(|r| r * cols..((r + 1) * cols).min(len))
+            .collect()
     }
 
     pub(crate) fn step(&mut self, ctx: &egui::Context, delta: isize) {
@@ -863,6 +1011,9 @@ impl BlitzbildApp {
             }
             Command::Restore => !self.library.rejected().is_empty(),
             Command::Duplicates => !self.local.running && !self.duplicates().is_empty(),
+            Command::MoveUnpicked => !self.unpicked_until_last().is_empty(),
+            Command::PageUp | Command::PageDown => has_folder && self.detail.is_none(),
+            Command::Time | Command::SeriesRows => has_folder,
             Command::Export => !self.library.picks().is_empty() && self.exporting.is_none(),
             Command::OpenExport => self.library.export_folder().is_some(),
             Command::Manual => has_folder,
@@ -925,6 +1076,22 @@ impl BlitzbildApp {
             Command::Local => self.set_local(),
             Command::FineReview => self.begin_fine(),
             Command::Name => self.select_order(Order::Name),
+            Command::Time => self.select_order(Order::Time),
+            Command::SeriesRows => {
+                self.settings.series_rows = !self.settings.series_rows;
+                self.settings.save(&self.data_dir);
+                self.sort_files();
+                self.scroll_to_cursor = true;
+            }
+            Command::PageUp => self.page = Some(-1),
+            Command::PageDown => self.page = Some(1),
+            Command::MoveUnpicked => {
+                self.dialog = Some(Dialog::Cleanup {
+                    kind: Cleanup::Unpicked,
+                    to_trash: false,
+                    folder: None,
+                })
+            }
             Command::Rank => {
                 let fine = self.library.mode().is_some_and(|m| m.starts_with("fine:"));
                 let o = if fine && !self.local_scores.is_empty() {
@@ -948,7 +1115,8 @@ impl BlitzbildApp {
             }
             Command::Restore => self.restore(ctx),
             Command::Duplicates => {
-                self.dialog = Some(Dialog::Duplicates {
+                self.dialog = Some(Dialog::Cleanup {
+                    kind: Cleanup::Duplicates,
                     to_trash: false,
                     folder: None,
                 })
@@ -1069,6 +1237,8 @@ impl BlitzbildApp {
                             egui::Key::ArrowRight => Some(Command::Right),
                             egui::Key::ArrowUp => Some(Command::Up),
                             egui::Key::ArrowDown => Some(Command::Down),
+                            egui::Key::PageUp => Some(Command::PageUp),
+                            egui::Key::PageDown => Some(Command::PageDown),
                             egui::Key::Escape => {
                                 if self.detail.is_some() {
                                     self.inspect(ctx, None);
@@ -1169,6 +1339,9 @@ impl eframe::App for BlitzbildApp {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.poll_background(&ctx);
+        if self.auto_dirty {
+            self.apply_auto();
+        }
         self.textures.pump(&ctx);
         self.textures.begin_frame();
         if let Some(cmd) = self.queued.take() {

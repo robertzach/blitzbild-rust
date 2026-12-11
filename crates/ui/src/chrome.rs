@@ -25,6 +25,8 @@ impl BlitzbildApp {
                 ui.separator();
                 self.analysis_tools(ui, &ctx);
             });
+            ui.add_space(2.0);
+            ui.horizontal_wrapped(|ui| self.marking_tools(ui, &ctx));
             ui.add_space(4.0);
         });
         egui::Panel::bottom("footer").show(ui, |ui| {
@@ -116,6 +118,7 @@ impl BlitzbildApp {
                 Order::Local => "Ranking · lokal, beste zuerst".into(),
                 Order::Ai => "Ranking · KI, beste zuerst".into(),
                 Order::Fine => "Ranking · fein (lokal + KI)".into(),
+                Order::Time => "Ranking aus · Aufnahmezeit".into(),
             }
         };
         egui::ComboBox::from_id_salt("order")
@@ -136,6 +139,18 @@ impl BlitzbildApp {
                     .clicked()
                 {
                     self.select_order(Order::Name);
+                }
+                if ui
+                    .selectable_label(
+                        !self.manual_sequence() && self.order == Order::Time,
+                        "Ranking aus · Aufnahmezeit",
+                    )
+                    .on_hover_text(
+                        "EXIF-Aufnahmezeit, sonst Erstell- bzw. Änderungszeit der Datei · T",
+                    )
+                    .clicked()
+                {
+                    self.select_order(Order::Time);
                 }
                 if !self.local_scores.is_empty()
                     && ui
@@ -249,6 +264,55 @@ impl BlitzbildApp {
                 false,
             );
         }
+    }
+
+    fn marking_tools(&mut self, ui: &mut Ui, ctx: &egui::Context) {
+        let has_folder = self.library.folder().is_some();
+        ui.add_enabled_ui(has_folder, |ui| {
+            let rows = self.settings.series_rows;
+            self.tool(ui, ctx, "Serien als Zeilen", Command::SeriesRows, rows);
+            ui.separator();
+            let rated = !self.local_scores.is_empty() || !self.ai_scores.is_empty();
+            ui.add_enabled_ui(rated, |ui| {
+                let mut on = self.settings.auto_pick;
+                let auto_count = self
+                    .library
+                    .picks()
+                    .iter()
+                    .filter(|n| self.library.is_auto(n))
+                    .count();
+                let label = if on {
+                    format!("Auto-X ab ({auto_count})")
+                } else {
+                    "Auto-X ab".to_string()
+                };
+                let c = ui.checkbox(&mut on, label).on_hover_text(
+                    "Alle Bilder mit einer Bewertung ab dem Schwellwert bekommen ein X. Von Hand gesetzte oder entfernte X bleiben, wie sie sind.",
+                );
+                let mut t = self.settings.auto_threshold;
+                let s = ui.add_enabled(
+                    on,
+                    egui::Slider::new(&mut t, 0..=100).clamping(egui::SliderClamping::Always),
+                );
+                if c.changed() || s.changed() {
+                    self.settings.auto_pick = on;
+                    self.settings.auto_threshold = t;
+                    self.auto_dirty = true;
+                }
+                if c.changed() || s.drag_stopped() || (s.changed() && !s.dragged()) {
+                    self.settings.save(&self.data_dir);
+                }
+            });
+            ui.separator();
+            let n = self.unpicked_until_last().len();
+            self.tool(
+                ui,
+                ctx,
+                &format!("Nicht markierte verschieben ({n})"),
+                Command::MoveUnpicked,
+                false,
+            );
+        });
     }
 
     fn analysis_tools(&mut self, ui: &mut Ui, ctx: &egui::Context) {

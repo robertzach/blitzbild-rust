@@ -73,11 +73,30 @@ pub enum Dialog {
     FineReview {
         index: usize,
     },
-    Duplicates {
+    Cleanup {
+        kind: Cleanup,
         to_trash: bool,
-        /// Zielordner; `None` = Unterordner „Beinahe-Duplikate“
+        /// Zielordner; `None` = Standard-Unterordner
         folder: Option<std::path::PathBuf>,
     },
+}
+
+/// Was der Aufräum-Dialog verschiebt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cleanup {
+    /// Beinahe-Duplikate
+    Duplicates,
+    /// Nicht markierte Bilder von oben bis zum letzten X
+    Unpicked,
+}
+
+impl Cleanup {
+    fn folder_name(self) -> &'static str {
+        match self {
+            Cleanup::Duplicates => "Beinahe-Duplikate",
+            Cleanup::Unpicked => "Nicht ausgewählt",
+        }
+    }
 }
 
 impl Dialog {
@@ -146,7 +165,11 @@ impl BlitzbildApp {
             Dialog::Settings(state) => self.settings_ui(ctx, state),
             Dialog::BeginReview { index, scope } => self.begin_ui(ctx, *index, scope),
             Dialog::FineReview { index } => self.fine_ui(ctx, index),
-            Dialog::Duplicates { to_trash, folder } => self.duplicates_ui(ctx, to_trash, folder),
+            Dialog::Cleanup {
+                kind,
+                to_trash,
+                folder,
+            } => self.cleanup_ui(ctx, *kind, to_trash, folder),
             Dialog::Variants(state) => self.variants_ui(ctx, state),
         };
         if keep && self.dialog.is_none() {
@@ -765,29 +788,34 @@ impl BlitzbildApp {
         );
     }
 
-    fn duplicates_ui(
+    fn cleanup_ui(
         &mut self,
         ctx: &egui::Context,
+        kind: Cleanup,
         to_trash: &mut bool,
         folder: &mut Option<std::path::PathBuf>,
     ) -> bool {
         let mut keep = true;
-        let names = self.duplicates();
+        let names = self.cleanup_names(kind);
         let default_dir = self
             .library
             .folder()
-            .map(|f| f.join("Beinahe-Duplikate"))
+            .map(|f| f.join(kind.folder_name()))
             .unwrap_or_default();
-        let r = Modal::new(Id::new("duplicates")).show(ctx, |ui| {
+        let (title, text) = match kind {
+            Cleanup::Duplicates => (
+                "Beinahe-Duplikate aufräumen",
+                "Bilder, die dem besten Bild ihrer Serie praktisch gleichen. Ausgewählte Bilder und der Best Shot bleiben immer liegen.",
+            ),
+            Cleanup::Unpicked => (
+                "Nicht markierte Bilder verschieben",
+                "Alle Bilder ohne X, von oben bis zum letzten markierten Bild in der aktuellen Reihenfolge. Bilder danach bleiben liegen, ebenso alle mit X und der Best Shot.",
+            ),
+        };
+        let r = Modal::new(Id::new("cleanup")).show(ctx, |ui| {
             ui.set_width(470.0);
-            ui.heading("Beinahe-Duplikate aufräumen");
-            ui.label(
-                RichText::new(
-                    "Bilder, die dem besten Bild ihrer Serie praktisch gleichen. Ausgewählte Bilder und der Best Shot bleiben immer liegen.",
-                )
-                .small()
-                .color(theme::MUTED),
-            );
+            ui.heading(title);
+            ui.label(RichText::new(text).small().color(theme::MUTED));
             ui.add_space(4.0);
             let shown: Vec<String> = names.iter().take(8).cloned().collect();
             ui.label(
@@ -840,7 +868,7 @@ impl BlitzbildApp {
                     } else {
                         Some(folder.clone().unwrap_or_else(|| default_dir.clone()))
                     };
-                    self.remove_duplicates(target);
+                    self.remove_files(kind, target);
                     keep = false;
                 }
                 if ui.button("Abbrechen").clicked() {

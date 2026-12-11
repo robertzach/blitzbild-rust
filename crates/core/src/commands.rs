@@ -17,6 +17,11 @@ pub enum Command {
     Restore,
     /// Beinahe-Duplikate löschen oder verschieben
     Duplicates,
+    MoveUnpicked,
+    PageUp,
+    PageDown,
+    Time,
+    SeriesRows,
     Compare,
     Left,
     Right,
@@ -59,11 +64,14 @@ impl Command {
         Command::Discard,
         Command::Restore,
         Command::Duplicates,
+        Command::MoveUnpicked,
         Command::Compare,
         Command::Left,
         Command::Right,
         Command::Up,
         Command::Down,
+        Command::PageUp,
+        Command::PageDown,
         Command::Rotate,
         Command::Invert,
         Command::Diagonal,
@@ -76,6 +84,8 @@ impl Command {
         Command::Protect,
         Command::Rank,
         Command::Name,
+        Command::Time,
+        Command::SeriesRows,
         Command::Manual,
         Command::Local,
         Command::FineReview,
@@ -97,7 +107,11 @@ impl Command {
             Command::Best => "B".into(),
             Command::Discard => "H".into(),
             Command::Restore => "Z".into(),
-            Command::Duplicates => String::new(),
+            Command::Duplicates | Command::MoveUnpicked => String::new(),
+            Command::PageUp => "Bild ↑".into(),
+            Command::PageDown => "Bild ↓".into(),
+            Command::Time => "T".into(),
+            Command::SeriesRows => "W".into(),
             Command::Compare => "V".into(),
             Command::Left => "←".into(),
             Command::Right => "→".into(),
@@ -145,6 +159,11 @@ impl Command {
             Command::Discard => "Bild aussortieren",
             Command::Restore => "Zuletzt aussortiertes Bild zurückholen",
             Command::Duplicates => "Beinahe-Duplikate löschen oder verschieben",
+            Command::MoveUnpicked => "Nicht markierte Bilder bis zum letzten X verschieben",
+            Command::PageUp => "Eine Fensterhöhe nach oben",
+            Command::PageDown => "Eine Fensterhöhe nach unten",
+            Command::Time => "Nach Aufnahmezeit sortieren",
+            Command::SeriesRows => "Serien als eigene Zeilen ein / aus",
             Command::Compare => "Mit Best Shot vergleichen",
             Command::Left => "Voriges Bild",
             Command::Right => "Nächstes Bild",
@@ -199,6 +218,8 @@ impl Command {
             'l' => Command::Protect,
             'k' => Command::Rank,
             'n' => Command::Name,
+            't' => Command::Time,
+            'w' => Command::SeriesRows,
             'j' => Command::Book,
             'm' => Command::MarkVariant,
             'c' => Command::CompareVariants,
@@ -215,7 +236,7 @@ mod tests {
     use super::*;
     #[test]
     fn every_char_command_shows_its_key() {
-        for c in "xpbhzvrudg+-12slknjmcef".chars() {
+        for c in "xpbhzvrudg+-12slkntwjmcef".chars() {
             let cmd = Command::from_char(c).unwrap();
             assert_eq!(cmd.key().to_lowercase(), c.to_string());
         }

@@ -38,23 +38,28 @@ impl BlitzbildApp {
         let w = ((avail - 2.0 * PAD - GAP * (cols as f32 - 1.0)) / cols as f32).max(40.0);
         let img_h = w / 1.45;
         let row_h = img_h + 6.0 + CAPTION;
-        let rows = items.len().div_ceil(cols);
+        let layout = self.layout_rows(&items, cols);
+        self.rows = layout.clone();
+        let rows = layout.len();
         let total_h = 2.0 * PAD + rows as f32 * row_h + (rows as f32 - 1.0) * ROW_GAP;
         let active = self.target();
         let pointer = ctx.input(|i| i.pointer.latest_pos());
         let pointer_moved = pointer.is_some() && pointer != self.pointer_at_key;
         let modal = self.dialog.is_some();
         let mut new_hover: Option<String> = None;
-        let cursor_index = self
+        let cursor_row = self
             .cursor
             .as_ref()
-            .and_then(|c| items.iter().position(|n| n == c));
+            .and_then(|c| items.iter().position(|n| n == c))
+            .and_then(|i| layout.iter().position(|r| r.contains(&i)));
         let scroll_to = if self.scroll_to_cursor && self.hovered.is_none() {
-            cursor_index
+            cursor_row
         } else {
             None
         };
         self.scroll_to_cursor = false;
+        let page = if modal { None } else { self.page.take() };
+        let mut page_cursor: Option<String> = None;
 
         egui::ScrollArea::vertical()
             .id_salt("grid")
@@ -63,8 +68,18 @@ impl BlitzbildApp {
                 ui.set_min_size(vec2(avail, total_h));
                 let origin = ui.min_rect().min;
                 let stride = row_h + ROW_GAP;
-                if let Some(i) = scroll_to {
-                    let r = i / cols;
+                if let Some(dir) = page {
+                    let h = viewport.height();
+                    let top = (viewport.min.y + f32::from(dir) * (h - ROW_GAP))
+                        .clamp(0.0, (total_h - h).max(0.0));
+                    ui.scroll_to_rect(
+                        Rect::from_min_size(origin + vec2(0.0, top), vec2(avail, h)),
+                        Some(egui::Align::TOP),
+                    );
+                    let r = (((top - PAD) / stride).ceil().max(0.0) as usize)
+                        .min(rows.saturating_sub(1));
+                    page_cursor = layout.get(r).and_then(|r| items.get(r.start)).cloned();
+                } else if let Some(r) = scroll_to {
                     let rect = Rect::from_min_size(
                         origin + vec2(0.0, PAD + r as f32 * stride - 4.0),
                         vec2(avail, row_h + 8.0),
@@ -75,8 +90,8 @@ impl BlitzbildApp {
                 let last = (((viewport.max.y - PAD) / stride).ceil().max(0.0) as usize)
                     .min(rows.saturating_sub(1));
                 for r in first..=last {
-                    for c in 0..cols {
-                        let idx = r * cols + c;
+                    let Some(range) = layout.get(r) else { break };
+                    for (c, idx) in range.clone().enumerate() {
                         let Some(name) = items.get(idx) else { break };
                         let rect = Rect::from_min_size(
                             origin + vec2(PAD + c as f32 * (w + GAP), PAD + r as f32 * stride),
@@ -90,14 +105,25 @@ impl BlitzbildApp {
                     }
                 }
                 // Vorladen: die nächsten zwei Reihen
-                let ahead =
-                    ((last + 1) * cols).min(items.len())..((last + 3) * cols).min(items.len());
+                let from = layout.get(last + 1).map_or(items.len(), |r| r.start);
+                let to = layout
+                    .get(last + 2)
+                    .or(layout.last())
+                    .map_or(items.len(), |r| r.end)
+                    .max(from);
+                let ahead = from..to;
                 for name in &items[ahead] {
                     if let Some(p) = self.path(name) {
                         self.textures.request(&p, GRID_PX);
                     }
                 }
             });
+        if let Some(name) = page_cursor {
+            self.hovered = None;
+            self.pointer_at_key = pointer;
+            self.cursor = Some(name);
+            return;
+        }
         if !modal {
             if let Some(h) = new_hover {
                 if self.hovered.as_ref() != Some(&h) {
@@ -108,6 +134,25 @@ impl BlitzbildApp {
                 self.hovered = None;
             }
         }
+    }
+
+    /// Zeilen: höchstens `cols` Bilder; mit „Serien als eigene Zeilen“ beginnt jede Serie
+    /// (und das erste Bild nach einer Serie) eine neue Zeile.
+    pub(crate) fn layout_rows(&self, items: &[String], cols: usize) -> Vec<std::ops::Range<usize>> {
+        let split = self.settings.series_rows && !self.manual_sequence();
+        let key = |n: &String| self.series.get(n).map(|m| m.series);
+        let mut out = Vec::new();
+        let mut start = 0;
+        for i in 1..=items.len() {
+            if i == items.len()
+                || i - start >= cols
+                || (split && key(&items[i - 1]) != key(&items[i]))
+            {
+                out.push(start..i);
+                start = i;
+            }
+        }
+        out
     }
 
     fn card(
@@ -159,6 +204,36 @@ impl BlitzbildApp {
                 Stroke::new(3.0, theme::SELECTION_RED),
             );
         }
+        // Bewertung als Zahl oben links
+        if let Some(r) = self.rating(name) {
+            let auto = self.settings.auto_pick && r >= self.settings.auto_threshold;
+            let galley =
+                painter.layout_no_wrap(r.to_string(), FontId::monospace(12.0), Color32::BLACK);
+            let badge = Rect::from_min_size(
+                img_rect.min + vec2(6.0, 6.0),
+                galley.size() + vec2(10.0, 4.0),
+            );
+            painter.rect_filled(
+                badge,
+                4.0,
+                if auto {
+                    theme::CURSOR_YELLOW
+                } else {
+                    Color32::from_white_alpha(225)
+                },
+            );
+            painter.galley(badge.min + vec2(5.0, 2.0), galley, Color32::BLACK);
+            let local = self.local_scores.get(name);
+            let ai = self.ai_scores.get(name);
+            let detail = match (local, ai) {
+                (Some(l), Some(a)) => format!("lokal {l} · KI {a}"),
+                (Some(l), None) => format!("lokal {l}"),
+                (None, Some(a)) => format!("KI {a}"),
+                (None, None) => String::new(),
+            };
+            ui.interact(badge, id.with("rating"), Sense::hover())
+                .on_hover_text(format!("Bewertung {r} ({detail})"));
+        }
         let manual = self.manual_sequence();
         let resp = ui.interact(
             img_rect,
@@ -169,8 +244,19 @@ impl BlitzbildApp {
                 Sense::click()
             },
         );
-        if resp.clicked() {
-            self.inspect(ctx, Some(name.to_string()));
+        if manual {
+            if resp.clicked() {
+                self.inspect(ctx, Some(name.to_string()));
+            }
+        } else {
+            // Klick markiert mit X; ein Doppelklick hebt das wieder auf und öffnet das Bild.
+            if resp.clicked() {
+                self.cursor = Some(name.to_string());
+                self.toggle_pick(ctx, name);
+            }
+            if resp.double_clicked() {
+                self.inspect(ctx, Some(name.to_string()));
+            }
         }
         if manual {
             if resp.dragged() {
@@ -205,9 +291,9 @@ impl BlitzbildApp {
                 Color32::from_black_alpha(170),
             );
             let hint = if self.settings.tile_width >= 215.0 {
-                "Leertaste Vorschau · X Auswahl · P Pick & weiter"
+                "Klick X · Doppelklick groß · P Pick & weiter"
             } else {
-                "Leertaste Vorschau · X Auswahl"
+                "Klick X · Doppelklick groß"
             };
             painter.text(
                 bar.left_center() + vec2(6.0, 0.0),
@@ -280,11 +366,6 @@ impl BlitzbildApp {
         if cap.clicked() {
             self.cursor = Some(name.to_string());
         }
-        let score = if !self.manual_sequence() {
-            self.score(name)
-        } else {
-            None
-        };
         let position = if self.selection {
             self.library.pick_position(name)
         } else {
@@ -297,15 +378,15 @@ impl BlitzbildApp {
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_default();
         let mut name_rect = caption_rect;
-        if let Some(sc) = score {
+        if self.library.is_auto(name) {
+            name_rect.max.x -= 28.0;
             painter.text(
                 caption_rect.right_top() + vec2(0.0, 7.0),
                 Align2::RIGHT_CENTER,
-                sc.to_string(),
-                FontId::monospace(10.5),
+                "auto",
+                FontId::proportional(10.0),
                 theme::MUTED,
             );
-            name_rect.max.x -= 26.0;
         }
         ui.scope_builder(UiBuilder::new().max_rect(name_rect), |ui| {
             ui.horizontal(|ui| {

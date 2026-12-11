@@ -11,6 +11,7 @@ repository = "https://github.com/robertzach/blitzbild-rust"
 authors = ["robertzach"]
 
 [workspace.dependencies]
+kamadak-exif = "0.6"
 blitzbild-core = { path = "crates/core" }
 blitzbild-imaging = { path = "crates/imaging" }
 blitzbild-platform = { path = "crates/platform" }

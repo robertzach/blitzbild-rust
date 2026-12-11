@@ -17,6 +17,11 @@ pub struct Settings {
     pub fine_share: f64,
     /// Serienerkennung und bestes Bild je Serie
     pub series: blitzbild_analysis::series::Config,
+    /// Jede Serie beginnt im Kontaktbogen eine neue Zeile
+    pub series_rows: bool,
+    /// Schwellwert-Regler aktiv: Bilder ab `auto_threshold` bekommen automatisch ein X
+    pub auto_pick: bool,
+    pub auto_threshold: i32,
 }
 
 impl Default for Settings {
@@ -29,6 +34,9 @@ impl Default for Settings {
             auto_models: true,
             fine_share: 0.5,
             series: Default::default(),
+            series_rows: false,
+            auto_pick: false,
+            auto_threshold: 70,
         }
     }
 }

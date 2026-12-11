@@ -36,6 +36,8 @@ Sicherheit → Trotzdem öffnen** freigeben. Sie hat die Kennung
 | Taste | Befehl |
 |---|---|
 | Pfeiltasten | Bildcursor bewegen |
+| Bild ↑ / Bild ↓ | Eine Fensterhöhe nach oben / unten |
+| Mausklick / Doppelklick | X setzen oder entfernen / Großansicht |
 | Leertaste / Esc | Großansicht öffnen / schließen |
 | P | Auswählen und weiter |
 | X | Auswahl umschalten |
@@ -46,7 +48,8 @@ Sicherheit → Trotzdem öffnen** freigeben. Sie hat die Kennung
 | G / D | Goldener Schnitt / Diagonalen |
 | + / − | Kacheln bzw. Zoom |
 | 1 / 2 / S | Alle Bilder / Auswahl / wechseln |
-| K / N | Nach Ranking / Dateiname sortieren |
+| K / N / T | Nach Ranking / Dateiname / Aufnahmezeit sortieren |
+| W | Serien als eigene Zeilen |
 | L | KI-Sperre für das Bild |
 | J | Buch und Buchziel |
 | M / C | Variante markieren / Varianten vergleichen |
@@ -76,6 +79,15 @@ und Duplikat, erlaubte Lücke, Kriterium für das beste Bild (Gesamtscore, Schä
 Ästhetik) und der Abzug einstellen. „Beinahe-Duplikate (n)“ in der Werkzeugleiste
 verschiebt sie in einen Unterordner `Beinahe-Duplikate` (oder einen anderen Ordner)
 oder in den Papierkorb. Picks und Best Shot bleiben immer unangetastet.
+Mit **Serien als Zeilen** (W) stehen die Bilder einer Serie zusammen in einer eigenen Zeile.
+
+**Markieren.** Die Bewertung steht als Zahl oben links am Bild (lokal und KI gemischt,
+sonst das, was vorhanden ist). **Auto-X ab** setzt ein X an alle Bilder ab dem
+Schwellwert und nimmt es beim Hochschieben wieder weg; von Hand gesetzte oder
+entfernte X bleiben dabei unverändert. **Nicht markierte verschieben** legt alle Bilder
+ohne X, von oben bis zum letzten markierten Bild in der aktuellen Reihenfolge, in den
+Unterordner `Nicht ausgewählt` (oder einen anderen Ordner bzw. den Papierkorb).
+**Aufnahmezeit** sortiert nach EXIF-Datum, ersatzweise nach dem Dateidatum.
 
 **Stufe 2, KI (optional).** `Strg+F` schickt die besten Kandidaten der lokalen
 Bewertung (10 % des Ordners, mindestens 10, höchstens 50) an einen KI-Anbieter.

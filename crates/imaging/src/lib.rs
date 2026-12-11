@@ -6,6 +6,7 @@
 //! * Vorschaubilder werden als JPEG im Cache-Ordner abgelegt (Schlüssel: Pfad, Änderungszeit, Größe, Kantenlänge)
 
 pub mod sheet;
+pub mod taken;
 
 use fast_image_resize as fr;
 use image::{DynamicImage, ImageDecoder, ImageReader, RgbaImage};

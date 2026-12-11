@@ -12,6 +12,7 @@ fast_image_resize.workspace = true
 rawler.workspace = true
 thiserror.workspace = true
 log.workspace = true
+kamadak-exif.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

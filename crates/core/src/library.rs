@@ -221,15 +221,72 @@ impl Library {
             return;
         }
         let sel = self.sel_mut();
+        sel.auto.retain(|n| n != name);
         if let Some(i) = sel.picks.iter().position(|n| n == name) {
             sel.picks.remove(i);
             if sel.best.as_deref() == Some(name) {
                 sel.best = None;
             }
+            if !sel.manual_off.iter().any(|n| n == name) {
+                sel.manual_off.push(name.to_string());
+            }
         } else {
             sel.picks.push(name.to_string());
+            sel.manual_off.retain(|n| n != name);
         }
         self.save();
+    }
+
+    pub fn is_auto(&self, name: &str) -> bool {
+        self.sel().is_some_and(|s| s.auto.iter().any(|n| n == name))
+    }
+
+    /// Schwellwert-Markierung: Bilder mit `score >= threshold` bekommen ein X, frühere
+    /// automatische X darunter verschwinden. Von Hand gesetzte oder entfernte X bleiben
+    /// unberührt. `None` entfernt alle automatischen X. Gibt (neu, entfernt) zurück.
+    pub fn apply_threshold(
+        &mut self,
+        scores: &HashMap<String, i32>,
+        threshold: Option<i32>,
+    ) -> (usize, usize) {
+        let visible: HashSet<String> = self.visible().into_iter().collect();
+        let picked: HashSet<String> = self.picks().into_iter().collect();
+        let sel = self.sel_mut();
+        let qualifies = |n: &str| threshold.is_some_and(|t| scores.get(n).is_some_and(|s| *s >= t));
+        let (mut added, mut removed) = (0, 0);
+        let before = sel.auto.clone();
+        for n in &before {
+            if !qualifies(n) {
+                sel.auto.retain(|a| a != n);
+                if let Some(i) = sel.picks.iter().position(|p| p == n) {
+                    sel.picks.remove(i);
+                    if sel.best.as_deref() == Some(n.as_str()) {
+                        sel.best = None;
+                    }
+                    removed += 1;
+                }
+            }
+        }
+        if threshold.is_some() {
+            let mut names: Vec<&String> = scores.keys().collect();
+            names.sort_by(|a, b| scores[*b].cmp(&scores[*a]).then(a.cmp(b)));
+            for n in names {
+                if qualifies(n)
+                    && visible.contains(n)
+                    && !picked.contains(n)
+                    && !sel.picks.contains(n)
+                    && !sel.manual_off.contains(n)
+                {
+                    sel.picks.push(n.clone());
+                    sel.auto.push(n.clone());
+                    added += 1;
+                }
+            }
+        }
+        if added + removed > 0 || before != self.sel().map(|s| s.auto.clone()).unwrap_or_default() {
+            self.save();
+        }
+        (added, removed)
     }
 
     /// Fügt hinzu, falls noch nicht ausgewählt.
@@ -248,6 +305,8 @@ impl Library {
             sel.best = None;
         } else {
             sel.best = Some(name.to_string());
+            sel.auto.retain(|n| n != name);
+            sel.manual_off.retain(|n| n != name);
             if !sel.picks.iter().any(|n| n == name) {
                 sel.picks.push(name.to_string());
             }
@@ -270,6 +329,7 @@ impl Library {
             },
         );
         sel.rejected.push(name.to_string());
+        sel.auto.retain(|n| n != name);
         if let Some(i) = position {
             sel.picks.remove(i);
         }
@@ -429,6 +489,29 @@ mod tests {
         assert_eq!(again.best(), Some("c.jpg"));
         again.toggle("c.jpg");
         assert_eq!(again.best(), None);
+    }
+
+    #[test]
+    fn threshold_keeps_manual_marks() {
+        let (_data, _photos, mut lib) = setup(&["a.jpg", "b.jpg", "c.jpg", "d.jpg"]);
+        let scores: HashMap<String, i32> =
+            [("a.jpg", 90), ("b.jpg", 70), ("c.jpg", 40), ("d.jpg", 80)]
+                .into_iter()
+                .map(|(n, s)| (n.to_string(), s))
+                .collect();
+        lib.toggle("c.jpg"); // manuell X
+        lib.toggle("d.jpg");
+        lib.toggle("d.jpg"); // manuell abgewählt
+        assert_eq!(lib.apply_threshold(&scores, Some(60)), (2, 0));
+        assert!(lib.is_picked("a.jpg") && lib.is_picked("b.jpg") && lib.is_picked("c.jpg"));
+        assert!(!lib.is_picked("d.jpg"));
+        assert_eq!(lib.apply_threshold(&scores, Some(80)), (0, 1));
+        assert!(!lib.is_picked("b.jpg") && lib.is_picked("c.jpg"));
+        lib.toggle("a.jpg"); // automatisches X von Hand entfernt
+        assert_eq!(lib.apply_threshold(&scores, Some(10)), (1, 0)); // nur b
+        assert!(!lib.is_picked("a.jpg"));
+        assert_eq!(lib.apply_threshold(&scores, None), (0, 1));
+        assert!(lib.is_picked("c.jpg"));
     }
 
     #[test]
