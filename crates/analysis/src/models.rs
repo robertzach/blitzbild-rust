@@ -250,6 +250,12 @@ fn http_agent() -> ureq::Agent {
         .timeout_recv_body(Some(std::time::Duration::from_secs(600)))
         .http_status_as_error(false)
         .max_redirects(8)
+        .tls_config(
+            ureq::tls::TlsConfig::builder()
+                .provider(ureq::tls::TlsProvider::Rustls)
+                .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                .build(),
+        )
         .build()
         .new_agent()
 }

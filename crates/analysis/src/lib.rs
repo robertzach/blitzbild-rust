@@ -188,6 +188,57 @@ impl Analyzer {
     }
 
     /// Kennung der geladenen Modelle.
+    /// Selbsttest für die Einstellungen: lädt die Modelle, rechnet ein Testbild und
+    /// meldet je Modell eine Zeile („✔ …“ oder den Fehler).
+    pub fn self_test(store: &Store) -> Vec<String> {
+        let started = std::time::Instant::now();
+        let a = Analyzer::load(store);
+        let img = RgbaImage::from_fn(640, 480, |x, y| {
+            image::Rgba([(x / 3) as u8, (y / 2) as u8, ((x + y) / 5) as u8, 255])
+        });
+        let m = a.measure(&img);
+        let secs = started.elapsed().as_secs_f32();
+        let mut out = Vec::new();
+        let groups: [(&[ModelId], &str, bool); 4] = [
+            (&[ModelId::Faces], "Gesichter", a.faces.is_some()),
+            (&[ModelId::Persons], "Personen", a.persons.is_some()),
+            (&[ModelId::Saliency], "Hauptmotiv", a.saliency.is_some()),
+            (
+                &[ModelId::Clip, ModelId::Aesthetic],
+                "Ästhetik",
+                a.aesthetic.is_some(),
+            ),
+        ];
+        for (ids, what, loaded) in groups {
+            let missing: Vec<&str> = ids
+                .iter()
+                .filter(|id| !store.ready(**id))
+                .map(|id| models::spec(*id).label)
+                .collect();
+            let line = if !missing.is_empty() {
+                format!("✘ {what}: fehlt ({})", missing.join(", "))
+            } else if !loaded {
+                let e = a
+                    .load_errors
+                    .iter()
+                    .find(|e| ids.iter().any(|id| e.starts_with(models::spec(*id).label)))
+                    .cloned()
+                    .unwrap_or_else(|| "lässt sich nicht laden".into());
+                format!("✘ {what}: {e}")
+            } else if let Some(n) = m.notes.iter().find(|n| n.starts_with(what)) {
+                format!("✘ {n}")
+            } else {
+                format!("✔ {what}: läuft")
+            };
+            out.push(line);
+        }
+        if let Some(score) = m.aesthetic {
+            out.push(format!("Ästhetik-Wert des Testbilds: {score:.1}"));
+        }
+        out.push(format!("Testbild in {secs:.1} s gerechnet"));
+        out
+    }
+
     pub fn signature(&self) -> Vec<String> {
         let mut v = Vec::new();
         if self.faces.is_some() {

@@ -738,11 +738,35 @@ impl BlitzbildApp {
             );
         }
         if let Some(m) = &self.model_message {
+            for line in m.lines() {
+                ui.label(
+                    RichText::new(format!("⚠ {line}"))
+                        .small()
+                        .color(theme::SELECTION_RED),
+                );
+            }
+        }
+        if self.downloads.running {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.label(RichText::new("Modelle werden geladen …").small());
+            });
+        } else if !self.model_store.missing().is_empty() {
             ui.label(
-                RichText::new(format!("⚠ {m}"))
-                    .small()
-                    .color(theme::SELECTION_RED),
+                RichText::new(
+                    "Ohne Modelle bewertet Blitzbild nur nach Schärfe, Belichtung, Komposition und Serien.",
+                )
+                .small()
+                .color(theme::MUTED),
             );
+        }
+        for line in &self.model_report {
+            let color = if line.starts_with('✘') {
+                theme::SELECTION_RED
+            } else {
+                theme::MUTED
+            };
+            ui.label(RichText::new(line).small().color(color));
         }
         ui.horizontal(|ui| {
             let missing = self.model_store.missing();
@@ -756,6 +780,33 @@ impl BlitzbildApp {
                 self.model_message = None;
                 self.downloads
                     .start(self.model_store.clone(), missing, ctx.clone());
+            }
+            let testing = self.model_test.is_some();
+            if ui
+                .add_enabled(
+                    !self.downloads.running && !testing,
+                    egui::Button::new(if testing {
+                        "Teste …"
+                    } else {
+                        "Modelle testen"
+                    }),
+                )
+                .on_hover_text("Lädt die Modelle und rechnet ein Testbild")
+                .clicked()
+            {
+                let store = self.model_store.clone();
+                let (tx, rx) = crossbeam_channel::bounded(1);
+                let c = ctx.clone();
+                std::thread::spawn(move || {
+                    let lines = std::panic::catch_unwind(|| {
+                        blitzbild_analysis::Analyzer::self_test(&store)
+                    })
+                    .unwrap_or_else(|_| vec!["✘ Selbsttest abgestürzt".into()]);
+                    let _ = tx.send(lines);
+                    c.request_repaint();
+                });
+                self.model_report.clear();
+                self.model_test = Some(rx);
             }
             if ui
                 .add_enabled(

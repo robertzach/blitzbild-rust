@@ -245,25 +245,35 @@ impl Downloads {
         let (tx, rx) = crossbeam_channel::unbounded();
         self.rx = Some(rx);
         std::thread::spawn(move || {
-            for id in ids {
-                let mut last = std::time::Instant::now();
-                let res = store.download(id, &stop, |done, total| {
-                    if last.elapsed().as_millis() > 150 {
-                        last = std::time::Instant::now();
-                        let _ = tx.send(DlEvent::Progress(id, done, total));
-                        ctx.request_repaint();
+            let fail = tx.clone();
+            let ctx2 = ctx.clone();
+            let run = std::panic::AssertUnwindSafe(move || {
+                for id in ids {
+                    let mut last = std::time::Instant::now();
+                    let res = store.download(id, &stop, |done, total| {
+                        if last.elapsed().as_millis() > 150 {
+                            last = std::time::Instant::now();
+                            let _ = tx.send(DlEvent::Progress(id, done, total));
+                            ctx.request_repaint();
+                        }
+                    });
+                    match res {
+                        Ok(()) => {
+                            let _ = tx.send(DlEvent::Done);
+                        }
+                        Err(models::DownloadError::Cancelled) => return,
+                        Err(e) => {
+                            let _ = tx.send(DlEvent::Failed(e.to_string()));
+                        }
                     }
-                });
-                match res {
-                    Ok(()) => {
-                        let _ = tx.send(DlEvent::Done);
-                    }
-                    Err(models::DownloadError::Cancelled) => return,
-                    Err(e) => {
-                        let _ = tx.send(DlEvent::Failed(e.to_string()));
-                    }
+                    ctx.request_repaint();
                 }
-                ctx.request_repaint();
+            });
+            if std::panic::catch_unwind(run).is_err() {
+                let _ = fail.send(DlEvent::Failed(
+                    "Download abgebrochen (interner Fehler). Bitte Blitzbild neu starten.".into(),
+                ));
+                ctx2.request_repaint();
             }
         });
     }

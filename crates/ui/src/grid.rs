@@ -232,7 +232,11 @@ impl BlitzbildApp {
                 (None, None) => String::new(),
             };
             ui.interact(badge, id.with("rating"), Sense::hover())
-                .on_hover_text(format!("Bewertung {r} ({detail})"));
+                .on_hover_text(if self.model_store.missing().is_empty() {
+                    format!("Bewertung {r} ({detail})")
+                } else {
+                    format!("Bewertung {r} ({detail}, ohne fehlende Modelle)")
+                });
         }
         let manual = self.manual_sequence();
         let resp = ui.interact(

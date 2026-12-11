@@ -85,6 +85,9 @@ pub struct BlitzbildApp {
     pub(crate) page: Option<i8>,
     /// Schwellwert-Markierung neu anwenden
     pub(crate) auto_dirty: bool,
+    /// Selbsttest der Modelle
+    pub(crate) model_test: Option<Receiver<Vec<String>>>,
+    pub(crate) model_report: Vec<String>,
 }
 
 impl BlitzbildApp {
@@ -142,6 +145,8 @@ impl BlitzbildApp {
             rows: Vec::new(),
             page: None,
             auto_dirty: false,
+            model_test: None,
+            model_report: Vec::new(),
         };
         if app.settings.auto_models {
             let missing = app.model_store.missing();
@@ -255,11 +260,30 @@ impl BlitzbildApp {
             self.refresh_local(!self.local.running);
         }
         if local_was_running && !self.local.running && self.library.mode() == Some("local") {
-            self.status = format!("Lokal · {} Bilder bewertet", self.local_scores.len());
+            self.status = if self.model_store.missing().is_empty() {
+                format!("Lokal · {} Bilder bewertet", self.local_scores.len())
+            } else {
+                format!(
+                    "Lokal · {} Bilder bewertet, ohne fehlende Modelle (nur Schärfe, Belichtung, Komposition)",
+                    self.local_scores.len()
+                )
+            };
         }
         let (reload, errors) = self.downloads.pump();
-        if let Some(e) = errors.into_iter().next() {
-            self.model_message = Some(e);
+        if !errors.is_empty() {
+            let mut all: Vec<String> = self
+                .model_message
+                .take()
+                .map(|m| m.lines().map(String::from).collect())
+                .unwrap_or_default();
+            all.extend(errors);
+            self.model_message = Some(all.join("\n"));
+        }
+        if let Some(rx) = &self.model_test
+            && let Ok(lines) = rx.try_recv()
+        {
+            self.model_test = None;
+            self.model_report = lines;
         }
         if reload {
             self.local.reload_models();
