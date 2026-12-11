@@ -1,0 +1,29 @@
+[package]
+name = "blitzbild-platform"
+description = "Blitzbild: Betriebssystem-Anbindung (Datenordner, Explorer, Ordnerdialog, Anmeldeinformationsspeicher)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+directories.workspace = true
+opener.workspace = true
+rfd.workspace = true
+log.workspace = true
+keyring = "4"
+image.workspace = true
+trash = "5"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Imaging",
+    "Win32_System_Com",
+    "Win32_System_Com_StructuredStorage",
+    "Win32_System_Variant",
+] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2-core-foundation = { version = "0.3", features = ["CFURL", "CFDictionary", "CFString", "CFNumber", "CFCGTypes"] }
+objc2-core-graphics = { version = "0.3", features = ["CGImage", "CGContext", "CGBitmapContext", "CGColorSpace"] }
+objc2-image-io = { version = "0.3", features = ["CGImageSource", "CGImageProperties"] }

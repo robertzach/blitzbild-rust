@@ -1,0 +1,18 @@
+[package]
+name = "blitzbild-imaging"
+description = "Blitzbild: Bilder lesen (inkl. RAW-Vorschau), Vorschaubilder mit Plattencache, JPEG, Kontaktbogen-Montage"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+blitzbild-core.workspace = true
+image.workspace = true
+fast_image_resize.workspace = true
+rawler.workspace = true
+thiserror.workspace = true
+log.workspace = true
+kamadak-exif.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

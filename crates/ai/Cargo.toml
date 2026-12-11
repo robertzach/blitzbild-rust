@@ -1,0 +1,19 @@
+[package]
+name = "blitzbild-ai"
+description = "Blitzbild: KI-Anbieter (OpenAI-kompatibel, Anthropic), Bewertung, Variantenvergleich, Bewertungs-Cache"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+blitzbild-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+log.workspace = true
+base64 = "0.22"
+ureq = { version = "3", default-features = false, features = ["json", "gzip", "rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+
+[dev-dependencies]
+tempfile.workspace = true

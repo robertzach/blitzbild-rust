@@ -1,0 +1,18 @@
+[package]
+name = "blitzbild-core"
+description = "Blitzbild: Kernlogik ohne UI (Ordner, Auswahl, Bücher, Geometrie, Ranking, Export)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+thiserror.workspace = true
+uuid.workspace = true
+log.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

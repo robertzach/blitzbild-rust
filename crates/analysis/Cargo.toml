@@ -1,0 +1,24 @@
+[package]
+name = "blitzbild-analysis"
+description = "Blitzbild: lokale Bewertung (Schärfe, Belichtung, pHash-Serien, Komposition, ONNX-Modelle über rten)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+blitzbild-core.workspace = true
+blitzbild-imaging.workspace = true
+image.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+hex.workspace = true
+log.workspace = true
+thiserror.workspace = true
+rten = { version = "0.28", default-features = false, features = ["onnx_format"] }
+rten-tensor = "0.28"
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "platform-verifier"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+
+[dev-dependencies]
+tempfile.workspace = true

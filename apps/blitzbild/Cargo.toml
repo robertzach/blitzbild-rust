@@ -1,0 +1,25 @@
+[package]
+name = "blitzbild"
+description = "Blitzbild – der schnelle Kontaktbogen"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "blitzbild"
+path = "src/main.rs"
+
+[dependencies]
+blitzbild-ui.workspace = true
+blitzbild-imaging.workspace = true
+blitzbild-platform.workspace = true
+eframe.workspace = true
+env_logger.workspace = true
+log.workspace = true
+
+[features]
+# Nur für Tests ohne Vulkan/DirectX (z. B. Linux-VM): OpenGL-Renderer
+glow = ["eframe/glow"]
+
+[target.'cfg(windows)'.build-dependencies]
+winresource = "0.1"

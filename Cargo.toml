@@ -1,0 +1,51 @@
+[workspace]
+resolver = "3"
+members = ["crates/*", "apps/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "MIT"
+repository = "https://github.com/robertzach/blitzbild-rust"
+authors = ["robertzach"]
+
+[workspace.dependencies]
+kamadak-exif = "0.6"
+blitzbild-core = { path = "crates/core" }
+blitzbild-imaging = { path = "crates/imaging" }
+blitzbild-platform = { path = "crates/platform" }
+blitzbild-ui = { path = "crates/ui" }
+blitzbild-ai = { path = "crates/ai" }
+blitzbild-analysis = { path = "crates/analysis" }
+
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+hex = "0.4"
+log = "0.4"
+env_logger = "0.11"
+uuid = { version = "1", features = ["v4"] }
+crossbeam-channel = "0.5"
+rayon = "1"
+lru = "0.16"
+tempfile = "3"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "tiff", "webp", "bmp", "gif"] }
+fast_image_resize = { version = "6", features = ["image"] }
+rawler = "0.8"
+ab_glyph = "0.2"
+directories = "6"
+opener = { version = "0.9", features = ["reveal"] }
+rfd = "0.18"
+eframe = { version = "0.38", default-features = false, features = ["default_fonts", "wgpu", "accesskit", "clipboard", "links", "x11", "wayland"] }
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+strip = true
+
+[profile.dev.package."*"]
+opt-level = 2
