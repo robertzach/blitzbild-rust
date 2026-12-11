@@ -104,5 +104,11 @@ jobs:
         # Tags mit Bindestrich (v0.1.0-test) werden direkt als Vorabversion veröffentlicht,
         # alle anderen als Entwurf.
         run: |
-          if [[ "$GITHUB_REF_NAME" == *-* ]]; then mode=--prerelease; else mode=--draft; fi
-          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" $mode --title "Blitzbild $GITHUB_REF_NAME" --notes "$NOTES"
+          # Wurde das Release schon auf GitHub angelegt (z. B. mit neuem Tag über die
+          # Weboberfläche), werden nur die Dateien angehängt.
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            if [[ "$GITHUB_REF_NAME" == *-* ]]; then mode=--prerelease; else mode=--draft; fi
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" $mode --title "Blitzbild $GITHUB_REF_NAME" --notes "$NOTES"
+          fi
