@@ -71,8 +71,8 @@ pub struct BlitzbildApp {
     pub(crate) downloads: Downloads,
     pub(crate) model_store: blitzbild_analysis::models::Store,
     pub(crate) analysis_cache: blitzbild_analysis::Cache,
-    /// Serien: Name → (Nummer, Anzahl)
-    pub(crate) series: HashMap<String, (usize, usize)>,
+    /// Serien: Name → Nummer, Größe, bestes Bild, Beinahe-Duplikat
+    pub(crate) series: HashMap<String, blitzbild_analysis::series::Membership>,
     /// letzte Meldung zum Modell-Download
     pub(crate) model_message: Option<String>,
 }
@@ -236,13 +236,7 @@ impl BlitzbildApp {
         }
         let local_was_running = self.local.running;
         if self.local.pump() {
-            self.local_scores = self.local.scores(&self.settings.weights);
-            if !self.local.running {
-                self.series = self.local.series(&self.library.visible());
-                if self.order == Order::Local {
-                    self.sort_files();
-                }
-            }
+            self.refresh_local(!self.local.running);
         }
         if local_was_running && !self.local.running && self.library.mode() == Some("local") {
             self.status = format!("Lokal · {} Bilder bewertet", self.local_scores.len());
@@ -309,11 +303,74 @@ impl BlitzbildApp {
         };
     }
 
-    /// Gewichte geändert: Ranking neu berechnen.
-    pub(crate) fn weights_changed(&mut self) {
-        self.local_scores = self.local.scores(&self.settings.weights);
-        if self.order == Order::Local {
+    /// Lokales Ranking und Serien neu berechnen; Beinahe-Duplikate bekommen den Abzug.
+    pub(crate) fn refresh_local(&mut self, resort: bool) {
+        let mut scores = self.local.scores(&self.settings.weights);
+        let cfg = &self.settings.series;
+        self.series = self
+            .local
+            .memberships(&self.library.visible(), cfg, &scores);
+        if cfg.duplicate_penalty > 0 {
+            for (name, m) in &self.series {
+                if m.duplicate
+                    && let Some(s) = scores.get_mut(name)
+                {
+                    *s = (*s - cfg.duplicate_penalty).max(0);
+                }
+            }
+        }
+        self.local_scores = scores;
+        if resort && matches!(self.order, Order::Local | Order::Fine) {
             self.sort_files();
+        }
+    }
+
+    /// Gewichte oder Serien-Einstellungen geändert.
+    pub(crate) fn weights_changed(&mut self) {
+        self.refresh_local(true);
+    }
+
+    /// Beinahe-Duplikate im Ordner (ohne ausgewählte Bilder und Best Shot).
+    pub(crate) fn duplicates(&self) -> Vec<String> {
+        let best = self.library.best();
+        self.library
+            .visible()
+            .into_iter()
+            .filter(|n| self.series.get(n).is_some_and(|m| m.duplicate))
+            .filter(|n| !self.library.is_picked(n) && best != Some(n.as_str()))
+            .collect()
+    }
+
+    /// Beinahe-Duplikate in einen Ordner verschieben (`None` = Papierkorb).
+    pub(crate) fn remove_duplicates(&mut self, target: Option<PathBuf>) {
+        let Some(folder) = self.library.folder().map(Path::to_path_buf) else {
+            return;
+        };
+        let paths: Vec<PathBuf> = self
+            .duplicates()
+            .iter()
+            .filter_map(|n| self.path(n))
+            .collect();
+        if paths.is_empty() {
+            return;
+        }
+        let n = paths.len();
+        let result = match &target {
+            Some(dest) => blitzbild_core::files::move_files(&paths, dest)
+                .map(|_| format!("{n} Beinahe-Duplikate nach „{}“ verschoben", dest.display()))
+                .map_err(|e| format!("Verschieben fehlgeschlagen: {e}")),
+            None => blitzbild_platform::move_to_trash(&paths)
+                .map(|_| format!("{n} Beinahe-Duplikate in den Papierkorb gelegt")),
+        };
+        match result {
+            Ok(msg) => {
+                self.open(folder);
+                self.status = msg;
+            }
+            Err(e) => {
+                self.errors.push(e);
+                self.open(folder);
+            }
         }
     }
 
@@ -805,6 +862,7 @@ impl BlitzbildApp {
                     && target.as_deref() != self.library.best()
             }
             Command::Restore => !self.library.rejected().is_empty(),
+            Command::Duplicates => !self.local.running && !self.duplicates().is_empty(),
             Command::Export => !self.library.picks().is_empty() && self.exporting.is_none(),
             Command::OpenExport => self.library.export_folder().is_some(),
             Command::Manual => has_folder,
@@ -889,6 +947,12 @@ impl BlitzbildApp {
                 }
             }
             Command::Restore => self.restore(ctx),
+            Command::Duplicates => {
+                self.dialog = Some(Dialog::Duplicates {
+                    to_trash: false,
+                    folder: None,
+                })
+            }
             Command::Export => self.export(),
             Command::OpenExport => {
                 if let Some(u) = self.library.export_folder()

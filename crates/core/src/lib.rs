@@ -5,6 +5,7 @@
 pub mod catalog;
 pub mod commands;
 pub mod export;
+pub mod files;
 pub mod geometry;
 pub mod library;
 pub mod natural;

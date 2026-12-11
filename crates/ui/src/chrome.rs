@@ -235,6 +235,20 @@ impl BlitzbildApp {
         {
             self.restore(ctx);
         }
+        let dups = if self.local.running {
+            0
+        } else {
+            self.duplicates().len()
+        };
+        if dups > 0 {
+            self.tool(
+                ui,
+                ctx,
+                &format!("Beinahe-Duplikate ({dups})"),
+                Command::Duplicates,
+                false,
+            );
+        }
     }
 
     fn analysis_tools(&mut self, ui: &mut Ui, ctx: &egui::Context) {

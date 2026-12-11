@@ -52,6 +52,11 @@ pub fn reveal(path: &Path) -> Result<(), String> {
     opener::reveal(path).map_err(|e| e.to_string())
 }
 
+/// Dateien in den Papierkorb legen (Windows: Papierkorb, macOS: Papierkorb des Finders).
+pub fn move_to_trash(paths: &[PathBuf]) -> Result<(), String> {
+    trash::delete_all(paths).map_err(|e| format!("Papierkorb: {e}"))
+}
+
 /// Ordnerauswahl (blockiert, bis der Dialog geschlossen ist).
 pub fn pick_folder(start: Option<&Path>) -> Option<PathBuf> {
     let mut d = rfd::FileDialog::new().set_title("Bildordner öffnen");

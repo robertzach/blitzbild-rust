@@ -15,6 +15,8 @@ pub struct Settings {
     pub auto_models: bool,
     /// Anteil der KI am Gesamtscore der Feinbewertung (0…1)
     pub fine_share: f64,
+    /// Serienerkennung und bestes Bild je Serie
+    pub series: blitzbild_analysis::series::Config,
 }
 
 impl Default for Settings {
@@ -26,6 +28,7 @@ impl Default for Settings {
             weights: Default::default(),
             auto_models: true,
             fine_share: 0.5,
+            series: Default::default(),
         }
     }
 }

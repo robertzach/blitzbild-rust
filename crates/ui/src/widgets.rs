@@ -44,6 +44,9 @@ impl Guide {
 
 /// Tastenkappe wie in der Befehlspalette.
 pub fn keycap(ui: &mut Ui, key: &str) -> Response {
+    if key.is_empty() {
+        return ui.allocate_response(egui::Vec2::ZERO, egui::Sense::hover());
+    }
     let font = egui::FontId::monospace(10.5);
     let galley = ui
         .painter()

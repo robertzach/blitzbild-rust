@@ -245,8 +245,16 @@ impl BlitzbildApp {
             Some(s) => format!("Lokal · {s}/100 · {}", m.summary()),
             None => format!("Lokal · {}", m.summary()),
         };
-        if let Some((k, n)) = self.series.get(name) {
-            line += &format!(" · Serie {k} ({n} Bilder)");
+        if let Some(m) = self.series.get(name) {
+            line += &format!(" · Serie {} ({} Bilder)", m.series, m.size);
+            if m.best {
+                line += ", bestes Bild";
+            } else if m.duplicate {
+                line += &format!(
+                    ", Beinahe-Duplikat (−{} Punkte)",
+                    self.settings.series.duplicate_penalty
+                );
+            }
         }
         Some(line)
     }

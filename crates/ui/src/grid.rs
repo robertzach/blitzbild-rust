@@ -321,14 +321,29 @@ impl BlitzbildApp {
                 if private {
                     ui.label("🔒").on_hover_text("KI-Sperre");
                 }
-                if let Some((k, n)) = self.series.get(name) {
-                    ui.label(
-                        RichText::new(format!("S{k}"))
-                            .small()
-                            .monospace()
-                            .color(theme::MUTED),
-                    )
-                    .on_hover_text(format!("Serie {k} · {n} ähnliche Bilder"));
+                if let Some(m) = self.series.get(name) {
+                    let k = m.series;
+                    let (text, color, hover) = if m.best && self.settings.series.highlight_best {
+                        (
+                            format!("S{k} ✔"),
+                            theme::CURSOR_YELLOW,
+                            format!("Bestes Bild der Serie {k} ({} Bilder)", m.size),
+                        )
+                    } else if m.duplicate {
+                        (
+                            format!("S{k} ~"),
+                            theme::MUTED,
+                            format!("Beinahe-Duplikat in Serie {k} ({} Bilder)", m.size),
+                        )
+                    } else {
+                        (
+                            format!("S{k}"),
+                            theme::MUTED,
+                            format!("Serie {k} · {} ähnliche Bilder", m.size),
+                        )
+                    };
+                    ui.label(RichText::new(text).small().monospace().color(color))
+                        .on_hover_text(hover);
                 }
                 if let Some(p) = position {
                     ui.label(

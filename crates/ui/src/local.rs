@@ -1,6 +1,7 @@
 //! Lokale Bewertung (Stufe 1) im Hintergrund und Modell-Downloads.
 
 use blitzbild_analysis::models::{self, ModelId, Store};
+use blitzbild_analysis::series::{self, BestBy, Config as SeriesConfig, Membership};
 use blitzbild_analysis::{Analyzer, Cache, Measurement};
 use blitzbild_core::ranking::{self, Weights};
 use crossbeam_channel::Receiver;
@@ -182,22 +183,32 @@ impl Local {
         ranking::rank(&signals, weights)
     }
 
-    /// Serien (Name → Nummer, Anzahl), in der übergebenen Dateireihenfolge.
-    pub fn series(&self, names: &[String]) -> HashMap<String, (usize, usize)> {
+    /// Serien mit bestem Bild und Beinahe-Duplikaten, in der übergebenen Dateireihenfolge.
+    pub fn memberships(
+        &self,
+        names: &[String],
+        cfg: &SeriesConfig,
+        scores: &HashMap<String, i32>,
+    ) -> HashMap<String, Membership> {
         let hashes: Vec<Option<u64>> = names
             .iter()
             .map(|n| self.values.get(n).map(|m| m.phash))
             .collect();
-        let mut out = HashMap::new();
-        for (k, g) in blitzbild_analysis::series::groups(&hashes)
+        let rating = |i: usize| {
+            let n = &names[i];
+            let score = scores.get(n).map(|s| *s as f64);
+            let m = self.values.get(n)?;
+            match cfg.best_by {
+                BestBy::Score => score,
+                BestBy::Sharpness => Some(m.sharpness),
+                BestBy::Aesthetic => m.aesthetic.or(score.map(|s| s / 10.0)),
+            }
+        };
+        series::analyze(&hashes, cfg, rating)
             .into_iter()
             .enumerate()
-        {
-            for i in &g.members {
-                out.insert(names[*i].clone(), (k + 1, g.members.len()));
-            }
-        }
-        out
+            .filter_map(|(i, m)| m.map(|m| (names[i].clone(), m)))
+            .collect()
     }
 }
 

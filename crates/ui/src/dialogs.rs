@@ -73,6 +73,11 @@ pub enum Dialog {
     FineReview {
         index: usize,
     },
+    Duplicates {
+        to_trash: bool,
+        /// Zielordner; `None` = Unterordner „Beinahe-Duplikate“
+        folder: Option<std::path::PathBuf>,
+    },
 }
 
 impl Dialog {
@@ -141,6 +146,7 @@ impl BlitzbildApp {
             Dialog::Settings(state) => self.settings_ui(ctx, state),
             Dialog::BeginReview { index, scope } => self.begin_ui(ctx, *index, scope),
             Dialog::FineReview { index } => self.fine_ui(ctx, index),
+            Dialog::Duplicates { to_trash, folder } => self.duplicates_ui(ctx, to_trash, folder),
             Dialog::Variants(state) => self.variants_ui(ctx, state),
         };
         if keep && self.dialog.is_none() {
@@ -538,6 +544,9 @@ impl BlitzbildApp {
             ui.collapsing("Lokale Bewertung", |ui| {
                 self.local_settings_ui(ctx, ui);
             });
+            ui.collapsing("Serien und Beinahe-Duplikate", |ui| {
+                self.series_settings_ui(ctx, ui);
+            });
             ui.collapsing("Speicherorte und Cache", |ui| {
                 ui.label(RichText::new(format!("Daten: {}", self.data_dir.display())).small().color(theme::MUTED));
                 ui.label(RichText::new(format!("Cache: {}", self.cache_dir.display())).small().color(theme::MUTED));
@@ -554,6 +563,85 @@ impl BlitzbildApp {
             });
         });
         keep && !r.should_close()
+    }
+
+    fn series_settings_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
+        use blitzbild_analysis::series::BestBy;
+        ui.label(
+            RichText::new(
+                "Abstände in Bit von 64 (Wahrnehmungs-Hash). Kleinere Werte sind strenger.",
+            )
+            .small()
+            .color(theme::MUTED),
+        );
+        let mut changed = false;
+        let c = &mut self.settings.series;
+        egui::Grid::new("series").num_columns(2).show(ui, |ui| {
+            ui.label("Serie bis Abstand");
+            changed |= ui
+                .add(egui::Slider::new(&mut c.series_distance, 0..=24))
+                .changed();
+            ui.end_row();
+            ui.label("Beinahe-Duplikat bis Abstand");
+            changed |= ui
+                .add(egui::Slider::new(&mut c.duplicate_distance, 0..=16))
+                .changed();
+            ui.end_row();
+            ui.label("Höchstens Dateien dazwischen");
+            let mut gap = c.max_gap.saturating_sub(1);
+            if ui.add(egui::Slider::new(&mut gap, 0..=5)).changed() {
+                c.max_gap = gap + 1;
+                changed = true;
+            }
+            ui.end_row();
+            ui.label("Bestes Bild nach");
+            egui::ComboBox::from_id_salt("best_by")
+                .selected_text(c.best_by.label())
+                .show_ui(ui, |ui| {
+                    for b in BestBy::ALL {
+                        changed |= ui.selectable_value(&mut c.best_by, b, b.label()).changed();
+                    }
+                });
+            ui.end_row();
+            ui.label("Abzug für Beinahe-Duplikate");
+            changed |= ui
+                .add(egui::Slider::new(&mut c.duplicate_penalty, 0..=50).suffix(" Punkte"))
+                .changed();
+            ui.end_row();
+        });
+        changed |= ui
+            .checkbox(
+                &mut c.compare_first,
+                "Auch mit dem ersten Bild der Serie vergleichen (Schwenks)",
+            )
+            .changed();
+        changed |= ui
+            .checkbox(
+                &mut c.highlight_best,
+                "Bestes Bild je Serie an der Kachel markieren (✔)",
+            )
+            .changed();
+        ui.horizontal(|ui| {
+            if ui.button("Standard").clicked() {
+                self.settings.series = Default::default();
+                changed = true;
+            }
+            let n = self.duplicates().len();
+            if ui
+                .add_enabled(
+                    n > 0,
+                    egui::Button::new(format!("Beinahe-Duplikate aufräumen ({n}) …")),
+                )
+                .clicked()
+            {
+                self.queued = Some(Command::Duplicates);
+                ctx.request_repaint();
+            }
+        });
+        if changed {
+            self.settings.save(&self.data_dir);
+            self.weights_changed();
+        }
     }
 
     fn local_settings_ui(&mut self, ctx: &egui::Context, ui: &mut egui::Ui) {
@@ -675,6 +763,92 @@ impl BlitzbildApp {
                 .small()
                 .color(theme::MUTED),
         );
+    }
+
+    fn duplicates_ui(
+        &mut self,
+        ctx: &egui::Context,
+        to_trash: &mut bool,
+        folder: &mut Option<std::path::PathBuf>,
+    ) -> bool {
+        let mut keep = true;
+        let names = self.duplicates();
+        let default_dir = self
+            .library
+            .folder()
+            .map(|f| f.join("Beinahe-Duplikate"))
+            .unwrap_or_default();
+        let r = Modal::new(Id::new("duplicates")).show(ctx, |ui| {
+            ui.set_width(470.0);
+            ui.heading("Beinahe-Duplikate aufräumen");
+            ui.label(
+                RichText::new(
+                    "Bilder, die dem besten Bild ihrer Serie praktisch gleichen. Ausgewählte Bilder und der Best Shot bleiben immer liegen.",
+                )
+                .small()
+                .color(theme::MUTED),
+            );
+            ui.add_space(4.0);
+            let shown: Vec<String> = names.iter().take(8).cloned().collect();
+            ui.label(
+                RichText::new(if names.len() == 1 {
+                    "1 Datei".to_string()
+                } else {
+                    format!("{} Dateien", names.len())
+                })
+                .strong(),
+            );
+            ui.label(
+                RichText::new(if names.len() > 8 {
+                    format!("{} …", shown.join(", "))
+                } else {
+                    shown.join(", ")
+                })
+                .small()
+                .monospace(),
+            );
+            ui.add_space(6.0);
+            ui.radio_value(to_trash, false, "In einen Ordner verschieben");
+            ui.horizontal(|ui| {
+                ui.add_space(22.0);
+                let dir = folder.clone().unwrap_or_else(|| default_dir.clone());
+                ui.add(
+                    egui::Label::new(RichText::new(dir.display().to_string()).small().monospace())
+                        .truncate(),
+                );
+                if ui.small_button("Anderer Ordner …").clicked()
+                    && let Some(p) = blitzbild_platform::pick_folder(self.library.folder())
+                {
+                    *folder = Some(p);
+                    *to_trash = false;
+                }
+            });
+            ui.radio_value(to_trash, true, "In den Papierkorb legen");
+            ui.add_space(8.0);
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let label = if *to_trash {
+                    format!("{} in den Papierkorb", names.len())
+                } else {
+                    format!("{} verschieben", names.len())
+                };
+                if ui
+                    .add_enabled(!names.is_empty(), egui::Button::new(label))
+                    .clicked()
+                {
+                    let target = if *to_trash {
+                        None
+                    } else {
+                        Some(folder.clone().unwrap_or_else(|| default_dir.clone()))
+                    };
+                    self.remove_duplicates(target);
+                    keep = false;
+                }
+                if ui.button("Abbrechen").clicked() {
+                    keep = false;
+                }
+            });
+        });
+        keep && !r.should_close()
     }
 
     fn fine_ui(&mut self, ctx: &egui::Context, index: &mut usize) -> bool {

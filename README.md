@@ -69,6 +69,14 @@ ersten Start geladen und per SHA-256 geprüft; ohne sie arbeitet Blitzbild mit d
 Belichtung 10) lassen sich in den Einstellungen ändern. Deutliche Unschärfe
 zieht ab. Die Erkennung geschlossener Augen ist noch offen (siehe Stand).
 
+**Serien.** Bilder mit ähnlichem pHash bilden eine Serie. Das beste Bild jeder Serie
+bekommt `✔` an der Kachel, Beinahe-Duplikate `~` und einen Punktabzug. In den
+Einstellungen unter „Serien und Beinahe-Duplikate“ lassen sich Schwellen für Serie
+und Duplikat, erlaubte Lücke, Kriterium für das beste Bild (Gesamtscore, Schärfe,
+Ästhetik) und der Abzug einstellen. „Beinahe-Duplikate (n)“ in der Werkzeugleiste
+verschiebt sie in einen Unterordner `Beinahe-Duplikate` (oder einen anderen Ordner)
+oder in den Papierkorb. Picks und Best Shot bleiben immer unangetastet.
+
 **Stufe 2, KI (optional).** `Strg+F` schickt die besten Kandidaten der lokalen
 Bewertung (10 % des Ordners, mindestens 10, höchstens 50) an einen KI-Anbieter.
 Vorher zeigt Blitzbild Anzahl und grobe Token-Menge. Der Gesamtscore mischt lokalen

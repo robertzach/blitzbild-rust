@@ -12,6 +12,7 @@ rfd.workspace = true
 log.workspace = true
 keyring = "4"
 image.workspace = true
+trash = "5"
 
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
