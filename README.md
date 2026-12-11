@@ -17,7 +17,8 @@ jedem Build ein Artefakt `Blitzbild-<Version>-windows-x64` mit
 * `blitzbild-<Version>-x64.exe` – dieselbe App ohne Installation
 * `SHA256SUMS.txt`
 
-Getaggte Versionen (`v0.1.0` …) erscheinen als Release-Entwurf.
+Getaggte Versionen (`v0.1.0` …) erscheinen als Release-Entwurf, Tags mit Bindestrich
+(`v0.1.0-test`) direkt als Vorabversion unter [Releases](https://github.com/robertzach/blitzbild-rust/releases).
 
 Installer und EXE sind **nicht signiert**. Windows SmartScreen meldet deshalb beim
 ersten Start „Der Computer wurde durch Windows geschützt“: auf **Weitere

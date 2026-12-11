@@ -86,7 +86,7 @@ jobs:
             dist/*.sha256
 
   release:
-    name: Release-Entwurf
+    name: Release
     if: startsWith(github.ref, 'refs/tags/v')
     needs: [linux, windows, macos]
     runs-on: ubuntu-latest
@@ -101,4 +101,8 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           NOTES: "Unsignierte Builds. Windows: SmartScreen-Warnung mit Weitere Informationen → Trotzdem ausführen bestätigen. macOS (Apple Silicon): Blitzbild in Programme ziehen, beim ersten Start Rechtsklick → Öffnen bzw. Systemeinstellungen → Datenschutz & Sicherheit → Trotzdem öffnen."
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --title "Blitzbild $GITHUB_REF_NAME" --notes "$NOTES"
+        # Tags mit Bindestrich (v0.1.0-test) werden direkt als Vorabversion veröffentlicht,
+        # alle anderen als Entwurf.
+        run: |
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then mode=--prerelease; else mode=--draft; fi
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" $mode --title "Blitzbild $GITHUB_REF_NAME" --notes "$NOTES"
